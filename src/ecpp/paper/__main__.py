@@ -9,7 +9,7 @@ Sub-commands follow the paper's numbering::
     ecpp-paper test4     Test 4: method comparison at representative conditions
     ecpp-paper all       everything above, in order
     ecpp-paper hw-reference   simulated references for real-robot Experiment 1
-    ecpp-paper review ITEM    review sweeps of the resubmission (a-e; see
+    ecpp-paper review ITEM    review sweeps of the resubmission (a-i; see
                               ecpp.paper.review_sweeps; not part of "all")
 
 Every sub-command accepts ``--out-root DIR`` (default: the current directory)
