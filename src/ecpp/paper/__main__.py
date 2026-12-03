@@ -9,6 +9,8 @@ Sub-commands follow the paper's numbering::
     ecpp-paper test4     Test 4: method comparison at representative conditions
     ecpp-paper all       everything above, in order
     ecpp-paper hw-reference   simulated references for real-robot Experiment 1
+    ecpp-paper review ITEM    review sweeps of the resubmission (a-e; see
+                              ecpp.paper.review_sweeps; not part of "all")
 
 Every sub-command accepts ``--out-root DIR`` (default: the current directory)
 and writes below ``DIR/generated_preview/``; ``--apply`` writes below
@@ -20,7 +22,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 
-COMMANDS = ("figure1", "test1", "test2", "test3", "test4", "all", "hw-reference")
+COMMANDS = ("figure1", "test1", "test2", "test3", "test4", "all", "hw-reference", "review")
 
 
 def _run(command: str, remainder: list[str]) -> None:
@@ -36,6 +38,8 @@ def _run(command: str, remainder: list[str]) -> None:
         from .ieee_access import main_test4 as run
     elif command == "hw-reference":
         from .ieee_access import main_hw_reference as run
+    elif command == "review":
+        from .review_sweeps import main as run
     else:
         raise ValueError(command)
     run(remainder)
