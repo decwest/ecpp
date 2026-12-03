@@ -379,9 +379,22 @@ def gate(ey, ld=None):
     return sigmoid_desc((ey / ld) ** 2)
 
 
-def simulate(path, method, omega_n, zeta, ey0, eth0):
-    """Return the legacy table layout using the canonical package controller."""
+SIMULATION_OPTIONS = ("gate_error_on", "gate_error_off", "gate_residual",
+                      "gate_mode", "omega_clip")
 
+
+def simulate(path, method, omega_n, zeta, ey0, eth0, **options):
+    """Return the legacy table layout using the canonical package controller.
+
+    ``options`` (review sweeps only) are passed to
+    :func:`ecpp.paper.tracking.simulate_fixed_speed`: the gate thresholds
+    ``gate_error_on``, ``gate_error_off``, ``gate_residual``, the
+    ``gate_mode``, and the state-update ``omega_clip`` (``None`` = no clip).
+    Without options the run is the paper's."""
+
+    unknown = set(options) - set(SIMULATION_OPTIONS)
+    if unknown:
+        raise TypeError(f"unknown simulation options: {sorted(unknown)}")
     gains = Gains(omega_n, zeta)
     trace = simulate_fixed_speed(
         path=path.control_polyline(),
@@ -399,6 +412,7 @@ def simulate(path, method, omega_n, zeta, ey0, eth0):
         goal_arc_length=path.goal,
         goal_position=path.point(path.goal),
         goal_tolerance=0.02,
+        **options,
     )
     rows = np.column_stack(
         [
@@ -484,9 +498,14 @@ def second_order_response_with_initial_rate(t, e0, e_dot0, wn, z):
     return c1 * np.exp(r1 * t) + c2 * np.exp(r2 * t)
 
 
-def run_metrics(path, method, omega_n, zeta, ey0, eth0):
-    """Simulate one run and return metrics + eval-sliced arrays."""
-    arr, g = simulate(path, method, omega_n, zeta, ey0, eth0)
+def run_metrics(path, method, omega_n, zeta, ey0, eth0, **options):
+    """Simulate one run and return metrics + eval-sliced arrays.
+
+    ``options`` are the review-sweep options of :func:`simulate`.  With a
+    non-default ``omega_clip`` the saturation ratio counts the steps with
+    ``|omega_raw|`` at or above that clip (none when the clip is ``None``)."""
+    arr, g = simulate(path, method, omega_n, zeta, ey0, eth0, **options)
+    sat_limit = options.get("omega_clip", OMEGA_MAX)
     t = arr[:, 0]
     s = arr[:, 4]
     ey = arr[:, 5]
@@ -514,7 +533,9 @@ def run_metrics(path, method, omega_n, zeta, ey0, eth0):
         integrate = np.trapz
     m["iae_e_y"] = float(integrate(np.abs(eye), te))
     m["kappa_max"] = float(np.max(np.abs(ke)))
-    m["sat_ratio"] = float(np.mean(np.abs(ore) >= OMEGA_MAX))
+    m["sat_ratio"] = (
+        float(np.mean(np.abs(ore) >= sat_limit)) if sat_limit is not None else 0.0
+    )
     m["peak_omega_ratio"] = float(np.max(np.abs(ore)) / OMEGA_MAX)
     m["omega_raw_max"] = float(np.max(np.abs(ore)))
     m["omega_cmd_max"] = float(np.max(np.abs(oce)))

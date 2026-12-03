@@ -58,8 +58,28 @@ def simulate_fixed_speed(
     goal_arc_length: float | None = None,
     goal_position: np.ndarray | None = None,
     goal_tolerance: float = 0.02,
+    gate_error_on: float | None = None,
+    gate_error_off: float | None = None,
+    gate_residual: float | None = None,
+    gate_mode: str | None = None,
+    omega_clip: float | None = 1.5,
 ) -> PaperTrace:
-    """Run the canonical paper simulation through the package controllers."""
+    """Run the canonical paper simulation through the package controllers.
+
+    The keyword-only options exist for the review sweeps and default to the
+    paper's values, so a call without them reproduces the paper exactly:
+
+    * ``gate_error_on`` / ``gate_error_off`` / ``gate_residual``: the gate
+      thresholds eps_on, eps_off and the residual rho (default 0.10, 0.50,
+      0.01, the ``EcppConfig`` defaults).
+    * ``gate_mode``: ``None`` keeps the paper's choice (``"ey_only"`` for
+      ECPP, ``"always_on"`` for ungated ECPP); ECPP also accepts
+      ``"sigmoid"``, which multiplies the lateral gate by the heading gate of
+      :func:`ecpp.controllers.ecpp.calc_ecpp_terms`.
+    * ``omega_clip``: the clip applied in the state update, any positive
+      value or ``None`` for no clip.  ``omega_limit`` stays the paper's fixed
+      1.5 rad/s limit that the controller configuration carries.
+    """
 
     path = np.asarray(path, dtype=float)
     path_distances = calc_path_distances(path)
@@ -78,6 +98,10 @@ def simulate_fixed_speed(
         raise ValueError(
             "paper simulation state updates use a fixed +/-1.5 rad/s clip"
         )
+    if omega_clip is not None and not (
+        math.isfinite(float(omega_clip)) and float(omega_clip) > 0.0
+    ):
+        raise ValueError("omega_clip must be a positive finite value or None")
     if goal_tolerance <= 0.0:
         raise ValueError("goal_tolerance must be positive")
     goal_s = path_distances[-1] if goal_arc_length is None else goal_arc_length
@@ -88,10 +112,23 @@ def simulate_fixed_speed(
         ).position
     goal_position = np.asarray(goal_position, dtype=float)[:2]
 
-    gate_mode = "ey_only"
     normalized_method = method.strip().lower().replace("_", " ")
-    if normalized_method in {"ecpp w/o gate", "ecpp without gate"}:
-        gate_mode = "always_on"
+    ungated = normalized_method in {"ecpp w/o gate", "ecpp without gate"}
+    if gate_mode is None:
+        gate_mode = "always_on" if ungated else "ey_only"
+    elif ungated and gate_mode != "always_on":
+        raise ValueError("ungated ECPP runs with gate_mode 'always_on' only")
+    elif not ungated and gate_mode not in {"ey_only", "sigmoid"}:
+        raise ValueError("gate_mode must be 'ey_only' or 'sigmoid'")
+    gate_options = {
+        key: float(value)
+        for key, value in (
+            ("ecpp_gate_error_on", gate_error_on),
+            ("ecpp_gate_error_off", gate_error_off),
+            ("ecpp_gate_sigmoid_endpoint_value", gate_residual),
+        )
+        if value is not None
+    }
     config = EcppConfig(
         lookahead_m=float(lookahead_m),
         v_max=float(speed),
@@ -104,6 +141,7 @@ def simulate_fixed_speed(
         dpp_omega_n=float(omega_n),
         dpp_zeta=float(zeta),
         dpp_gain_speed=float(speed),
+        **gate_options,
     )
 
     time_values: list[float] = []
@@ -164,7 +202,10 @@ def simulate_fixed_speed(
             raise ValueError(f"unsupported paper simulation method: {method!r}")
 
         omega_raw = float(speed * curvature)
-        omega_cmd = float(np.clip(omega_raw, -omega_limit, omega_limit))
+        if omega_clip is None:
+            omega_cmd = omega_raw
+        else:
+            omega_cmd = float(np.clip(omega_raw, -omega_clip, omega_clip))
         time_values.append(step * dt)
         pose_values.append(pose.copy())
         path_s_values.append(projection.arc_length)
