@@ -111,6 +111,40 @@ class Config:
         return "\t".join(str(v) for v in asdict(self).values())
 
 
+GATE_MODES = {"ey_only": 0, "sigmoid": 1}
+LYAP_FIELDS = ["V0", "t_entry_s", "max_step_increase_after_entry",
+               "rise_above_entry_value", "exited_after_entry",
+               "clipped_steps_after_entry", "V_end", "increase_steps_after_entry"]
+C_STAR = 1.0 + math.log(2.0)   # supremum of the level c in Theorem 1
+
+
+@dataclass
+class SweepConfig(Config):
+    """A Test-3 configuration with the review-sweep options (2026-12).
+
+    The extra fields are the kernel's optional trailing columns: the gate
+    thresholds and residual, the state-update clip (``None`` = no clip;
+    written as ``-1``), the gate mode (``"ey_only"`` of the paper or
+    ``"sigmoid"``, the lateral gate times the heading gate), and ``track``
+    (write the Lyapunov function of Theorem 1 along every trajectory to
+    ``<name>_lyap.bin``).  With the defaults the kernel computes exactly the
+    paper's Test 3."""
+    eps_on: float = ia.EPS_ON
+    eps_off: float = ia.EPS_OFF
+    rho: float = ia.GATE_P
+    clip: float | None = LIMIT
+    gate_mode: str = "ey_only"
+    track: bool = False
+
+    def tsv(self):
+        base = [str(v) for v in list(asdict(self).values())[:13]]
+        clip = -1.0 if self.clip is None else float(self.clip)
+        extra = [repr(float(self.eps_on)), repr(float(self.eps_off)),
+                 repr(float(self.rho)), repr(clip),
+                 str(GATE_MODES[self.gate_mode]), str(int(bool(self.track)))]
+        return "\t".join(base + extra)
+
+
 def configurations():
     """The 22 frozen configurations: four baselines at L_d = 1 m, the other
     17 ECPP settings of the Test-1 grid, and PP at L_d = 0.5 m."""
@@ -146,21 +180,74 @@ def reduced(configs, ny=None, nth=None, horizon=None):
 # ---------------------------------------------------------------------------
 # Pure-Python evaluator (tests and kernel cross-check)
 # ---------------------------------------------------------------------------
-def gate(y, ld):
-    """The paper's gate as the kernel computes it (overflow-safe sigmoid)."""
-    a = GATE_SLOPE * ((np.asarray(y, dtype=float) / ld) ** 2 - GATE_CENTER)
+def gate_constants(eps_on=ia.EPS_ON, eps_off=ia.EPS_OFF, rho=ia.GATE_P):
+    """(slope, center) of the sigmoid gate; the defaults give the paper's."""
+    return (2.0 * math.log((1.0 - rho) / rho) / (eps_off - eps_on),
+            0.5 * (eps_on + eps_off))
+
+
+def _sigmoid(z, slope, center):
+    a = slope * (np.asarray(z, dtype=float) - center)
     e = np.exp(-np.abs(a))          # never overflows
     return np.where(a >= 0, e / (1 + e), 1 / (1 + e))
 
 
+def gate(y, ld, eps_on=ia.EPS_ON, eps_off=ia.EPS_OFF, rho=ia.GATE_P):
+    """The paper's gate as the kernel computes it (overflow-safe sigmoid)."""
+    slope, center = gate_constants(eps_on, eps_off, rho)
+    return _sigmoid((np.asarray(y, dtype=float) / ld) ** 2, slope, center)
+
+
+def heading_gate(th, eps_on=ia.EPS_ON, eps_off=ia.EPS_OFF, rho=ia.GATE_P):
+    """Heading gate of gate mode ``"sigmoid"`` (``ecpp.controllers.ecpp``):
+    the same sigmoid in eps_theta = |e_theta - sin e_theta| / |sin e_theta|."""
+    th = np.asarray(th, dtype=float)
+    s = np.sin(th)
+    eps = np.where(np.abs(th) <= 1e-12, 0.0,
+                   np.abs(th - s) / np.maximum(np.abs(s), 1e-12))
+    return _sigmoid(eps, *gate_constants(eps_on, eps_off, rho))
+
+
+def _options(c):
+    """Review-sweep options of ``c`` (paper values for a plain Config)."""
+    return (getattr(c, "eps_on", ia.EPS_ON), getattr(c, "eps_off", ia.EPS_OFF),
+            getattr(c, "rho", ia.GATE_P), getattr(c, "clip", LIMIT),
+            getattr(c, "gate_mode", "ey_only"))
+
+
 def raw_command(y, th, c):
     """Unclipped angular-velocity command v0 * kappa of configuration ``c``."""
+    eps_on, eps_off, rho, _, gate_mode = _options(c)
     ky, kth = (c.wn / V) ** 2, 2 * c.zeta * c.wn / V
     if c.method == 1:
         return -V * (ky * y + kth * np.sin(th))
     pp = -2 * (y * np.cos(th) + c.ld * np.sin(th)) / (c.ld * c.ld + y * y)
-    sig = gate(y, c.ld) if c.method == 3 else (1 if c.method == 2 else 0)
+    if c.method == 3:
+        sig = gate(y, c.ld, eps_on, eps_off, rho)
+        if gate_mode == "sigmoid":
+            sig = sig * heading_gate(th, eps_on, eps_off, rho)
+    else:
+        sig = 1 if c.method == 2 else 0
     return V * (pp - sig * ((ky - 2 / c.ld ** 2) * y + (kth - 2 / c.ld) * np.sin(th)))
+
+
+def lyapunov(y, th, c):
+    """Lyapunov function V of Theorem 1 (manuscript Section V-A),
+
+        V = ln(1 + e_y^2/L_d^2) + dK_y int_0^{e_y} sigma(s) s ds + 1 - cos e_theta,
+
+    with the integral in closed form: for u = (e_y/L_d)^2 and the sigmoid
+    sigma = 1 / (1 + exp(k (u - c))),  int_0^{e_y} sigma s ds = (L_d^2/2) I(u),
+    I(u) = u - [softplus(k (u - c)) - softplus(-k c)] / k.  PP has dK_y = 0
+    and ungated ECPP sigma = 1 (I(u) = u)."""
+    eps_on, eps_off, rho, _, _ = _options(c)
+    slope, center = gate_constants(eps_on, eps_off, rho)
+    u = (np.asarray(y, dtype=float) / c.ld) ** 2
+    dky = 0.0 if c.method == 0 else (c.wn / V) ** 2 - 2 / c.ld ** 2
+    softplus = lambda x: np.maximum(x, 0) + np.log1p(np.exp(-np.abs(x)))
+    integral = (u - (softplus(slope * (u - center)) - softplus(-slope * center)) / slope
+                if c.method == 3 else u)
+    return np.log1p(u) + dky * 0.5 * c.ld ** 2 * integral + 1 - np.cos(th)
 
 
 def trace(c, y0, theta_deg, horizon=None):
@@ -168,6 +255,7 @@ def trace(c, y0, theta_deg, horizon=None):
 
     Returns an array of rows ``[t, x, e_y, e_theta, omega_raw, omega]``."""
     horizon = c.horizon if horizon is None else horizon
+    clip = _options(c)[3]
     n = round(horizon / c.dt)
     a = np.zeros((n + 1, 6))
     a[0, 2:4] = y0, math.radians(theta_deg)
@@ -175,7 +263,7 @@ def trace(c, y0, theta_deg, horizon=None):
     for i in range(n + 1):
         t, x, y, th = a[i, :4]
         raw = 0.0 if eq else float(raw_command(y, th, c))
-        omega = float(np.clip(raw, -LIMIT, LIMIT))
+        omega = raw if clip is None else float(np.clip(raw, -clip, clip))
         a[i, 4:] = raw, omega
         if i == n:
             break
