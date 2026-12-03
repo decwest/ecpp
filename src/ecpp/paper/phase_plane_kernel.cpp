@@ -11,6 +11,15 @@
 //                        (gate_mode "sigmoid" of ecpp.controllers.ecpp)
 //   track                1: also write <name>_lyap.bin with the Lyapunov function V
 //                        of Theorem 1 along each trajectory (methods 0, 2, 3)
+// and a second optional group (review items f-i, 2026-12-03)
+//   ebar                 bound of the lateral term for methods 4 and 5 [m]
+//   speed_reg            1: forward speed v = min(V, clip / |kappa|) (needs a clip), so
+//                        the commanded curvature is realized and |omega| <= clip
+// Methods 4 and 5 are the ungated compensation with a bounded lateral error:
+//   kappa = kappa_PP - dKy s(e_y) - dKtheta sin(e_theta),
+//   s = clamp(e_y, -ebar, ebar) (4) or ebar tanh(e_y / ebar) (5).
+// With speed_reg the "saturation" columns count the steps with |V kappa| > clip,
+// i.e. the steps at which the speed was lowered, and peak_raw stays V |kappa|.
 // Driven by ecpp.paper.test3_phase_plane and ecpp.paper.review_sweeps.
 // Offline straight-path exploration; no manuscript or controller writes.
 // Compile with g++ -O3 -std=c++17 -fopenmp (intentionally no fast-math).
@@ -35,12 +44,13 @@ using Lyap = std::array<float, NL>;
 
 struct Config {
     std::string name;
-    int method; // 0 PP, 1 DPP, 2 ungated ECPP, 3 ECPP
+    int method; // 0 PP, 1 DPP, 2 ungated ECPP, 3 ECPP, 4 hard-bounded, 5 tanh-bounded
     double ld, wn, zeta, dt, horizon;
     double ymin, dy; int ny;
     double thmin, dth; int nth;
     double eon = 0.1, eoff = 0.5, rho = 0.01, clip = 1.5;
     int gate_mode = 0, track = 0;
+    double ebar = 0; int speed_reg = 0;
 };
 
 inline double wrap(double t) {
@@ -131,7 +141,11 @@ Result simulate(const Config& c, double y, double th, Lyap* lyap) {
                     sig*=sigmoid_gate(eps_psi, slope, center);
                 }
             }
-            raw=V*(pp-sig*(dky*y+dkth*s));
+            if(c.method==4 || c.method==5) {
+                const double sy = c.method==4 ? std::clamp(y, -c.ebar, c.ebar)
+                                              : c.ebar*std::tanh(y/c.ebar);
+                raw=V*(pp-(dky*sy+dkth*s));
+            } else raw=V*(pp-sig*(dky*y+dkth*s));
         }
         peak_raw=std::max(peak_raw, std::abs(raw));
         const bool clipped=clip_on && std::abs(raw)>c.clip;
@@ -143,12 +157,14 @@ Result simulate(const Config& c, double y, double th, Lyap* lyap) {
             tail_sat+=clipped; ++tail_n;
         }
         const double om=clip_on ? std::clamp(raw,-c.clip,c.clip) : raw;
+        // speed regulation: the clipped omega with the speed lowered to realize kappa
+        const double vk=(c.speed_reg && clipped) ? V*c.clip/std::abs(raw) : V;
         const double angle=om*c.dt;
         // Exact constant-twist unicycle update under sample-and-hold.
         // Midpoint/sinc avoids cancellation when omega approaches zero.
         const double h=0.5*angle;
         const double sinc=std::abs(h)<1e-5 ? 1-h*h/6+h*h*h*h/120 : std::sin(h)/h;
-        if(!equilibrium) y+=V*c.dt*std::sin(th+h)*sinc;
+        if(!equilibrium) y+=vk*c.dt*std::sin(th+h)*sinc;
         th=wrap(th+angle); net_angle+=angle;
         max_y=std::max(max_y,std::abs(y));
     }
@@ -181,7 +197,11 @@ bool parse(const std::string& line, Config& c) {
     double eon, eoff, rho, clip; int gate_mode, track;
     if(in>>eon>>eoff>>rho>>clip>>gate_mode>>track) {
         c.eon=eon; c.eoff=eoff; c.rho=rho; c.clip=clip; c.gate_mode=gate_mode; c.track=track;
+        double ebar; int speed_reg;
+        if(in>>ebar>>speed_reg) {c.ebar=ebar; c.speed_reg=speed_reg;}
     }
+    if((c.method==4 || c.method==5) && !(c.ebar>0)) return false;
+    if(c.speed_reg && !(c.clip>0)) return false;
     return true;
 }
 
@@ -201,7 +221,7 @@ int main(int argc, char** argv) {
     while(std::getline(in, line)) {
         if(line.find_first_not_of(" \t\r") == std::string::npos) continue;
         if(!parse(line, c)) return 6;
-        const bool track = c.track != 0 && c.method != 1;
+        const bool track = c.track != 0 && (c.method == 0 || c.method == 2 || c.method == 3);
         const auto start=std::chrono::steady_clock::now();
         const long count=points.empty()?long(c.ny)*c.nth:points.size();
         std::vector<Result> results(count);

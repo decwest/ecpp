@@ -380,40 +380,20 @@ def gate(ey, ld=None):
 
 
 SIMULATION_OPTIONS = ("gate_error_on", "gate_error_off", "gate_residual",
-                      "gate_mode", "omega_clip")
+                      "gate_mode", "omega_clip",
+                      # review items f-i (2026-12-03)
+                      "gain_speed", "speed_regulation", "actuator", "bound_ebar",
+                      "speed", "v_epsilon", "control_period", "horizon",
+                      "stop_at_goal")
 
 
 def simulate(path, method, omega_n, zeta, ey0, eth0, **options):
     """Return the legacy table layout using the canonical package controller.
 
-    ``options`` (review sweeps only) are passed to
-    :func:`ecpp.paper.tracking.simulate_fixed_speed`: the gate thresholds
-    ``gate_error_on``, ``gate_error_off``, ``gate_residual``, the
-    ``gate_mode``, and the state-update ``omega_clip`` (``None`` = no clip).
-    Without options the run is the paper's."""
+    The columns are t, x, y, psi, path_s, e_y, e_psi, kappa, omega_cmd,
+    omega_raw, sigma; :func:`simulate_trace` returns the full trace."""
 
-    unknown = set(options) - set(SIMULATION_OPTIONS)
-    if unknown:
-        raise TypeError(f"unknown simulation options: {sorted(unknown)}")
-    gains = Gains(omega_n, zeta)
-    trace = simulate_fixed_speed(
-        path=path.control_polyline(),
-        method=method,
-        lookahead_m=LD,
-        omega_n=gains.omega_n_cfg,
-        zeta=zeta,
-        e_y0=ey0,
-        e_psi0=eth0,
-        speed=V0,
-        v_epsilon=V_EPSILON,
-        omega_limit=OMEGA_MAX,
-        dt=DT,
-        t_max=TMAX,
-        goal_arc_length=path.goal,
-        goal_position=path.point(path.goal),
-        goal_tolerance=0.02,
-        **options,
-    )
+    trace, gains = simulate_trace(path, method, omega_n, zeta, ey0, eth0, **options)
     rows = np.column_stack(
         [
             trace.time,
@@ -428,6 +408,57 @@ def simulate(path, method, omega_n, zeta, ey0, eth0, **options):
         ]
     )
     return rows, gains
+
+
+def simulate_trace(path, method, omega_n, zeta, ey0, eth0, **options):
+    """Run one simulation and return ``(PaperTrace, Gains)``.
+
+    ``options`` (review sweeps only) are passed to
+    :func:`ecpp.paper.tracking.simulate_fixed_speed`: the gate thresholds
+    ``gate_error_on``, ``gate_error_off``, ``gate_residual``, the
+    ``gate_mode``, the state-update ``omega_clip`` (``None`` = no clip),
+    ``gain_speed``, ``speed_regulation``, ``actuator`` and ``bound_ebar``.
+    Four further options replace the paper's fixed values: ``speed``
+    (forward speed, default V0), ``v_epsilon`` (default V_EPSILON; the
+    controller is then configured with omega_n (V0 + v_epsilon) / V0, the
+    plugin's rule), ``control_period`` (default DT) and ``horizon`` (default
+    TMAX).  ``stop_at_goal=False`` lets the run continue past the goal point
+    until the horizon (for paths that pass the goal position more than once).
+    Without options the run is the paper's."""
+
+    unknown = set(options) - set(SIMULATION_OPTIONS)
+    if unknown:
+        raise TypeError(f"unknown simulation options: {sorted(unknown)}")
+    options = dict(options)
+    speed = options.pop("speed", V0)
+    v_epsilon = options.pop("v_epsilon", V_EPSILON)
+    dt = options.pop("control_period", DT)
+    t_max = options.pop("horizon", TMAX)
+    stop_at_goal = options.pop("stop_at_goal", True)
+    gains = Gains(omega_n, zeta)
+    omega_cfg = (gains.omega_n_cfg if v_epsilon == V_EPSILON
+                 else configured_omega_n(omega_n, v=V0, v_epsilon=v_epsilon))
+    goal_position = (path.point(path.goal) if stop_at_goal
+                     else np.array([math.inf, math.inf]))
+    trace = simulate_fixed_speed(
+        path=path.control_polyline(),
+        method=method,
+        lookahead_m=LD,
+        omega_n=omega_cfg,
+        zeta=zeta,
+        e_y0=ey0,
+        e_psi0=eth0,
+        speed=speed,
+        v_epsilon=v_epsilon,
+        omega_limit=OMEGA_MAX,
+        dt=dt,
+        t_max=t_max,
+        goal_arc_length=path.goal,
+        goal_position=goal_position,
+        goal_tolerance=0.02,
+        **options,
+    )
+    return trace, gains
 
 
 # ---------------------------------------------------------------------------
@@ -540,7 +571,8 @@ def run_metrics(path, method, omega_n, zeta, ey0, eth0, **options):
     m["omega_raw_max"] = float(np.max(np.abs(ore)))
     m["omega_cmd_max"] = float(np.max(np.abs(oce)))
     m["omega_raw_rate_max"] = (
-        float(np.max(np.abs(np.diff(ore)) / DT)) if len(ore) > 1 else 0.0
+        float(np.max(np.abs(np.diff(ore)) / options.get("control_period", DT)))
+        if len(ore) > 1 else 0.0
     )
     m["sigma_min"] = float(np.min(sigmae))
     m["sigma_max"] = float(np.max(sigmae))

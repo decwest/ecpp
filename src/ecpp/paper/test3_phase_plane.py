@@ -70,7 +70,8 @@ FIELDS = ["settle_30_s", "settle_60_s", "settle_end_s", "saturation_fraction",
           "max_abs_ey_m", "final_ey_m", "final_heading_rad", "tail_min_ey_m",
           "tail_max_ey_m", "tail_saturation_fraction", "net_turns", "peak_raw_rad_s",
           "exact_axis_equilibrium", "last_outside_plus_dt_s"]
-METHOD_NAMES = {0: "PP", 1: "DPP", 2: "ECPP w/o gate", 3: "ECPP"}
+METHOD_NAMES = {0: "PP", 1: "DPP", 2: "ECPP w/o gate", 3: "ECPP",
+                4: "ECPP sat", 5: "ECPP tanh"}   # 4, 5: review item f (bounded lateral term)
 BASELINES = ("pp_ld1", "dpp_baseline", "ungated_baseline", "ecpp_ld1_w1_z1")
 OPERATING = {"pp_ld1": ("PP", 1.0, "--"), "dpp_baseline": ("DPP", 1.0, "(1.030, 1)"),
              "ungated_baseline": ("ECPP w/o gate", 1.0, "(1.030, 1)"),
@@ -128,13 +129,20 @@ class SweepConfig(Config):
     ``"sigmoid"``, the lateral gate times the heading gate), and ``track``
     (write the Lyapunov function of Theorem 1 along every trajectory to
     ``<name>_lyap.bin``).  With the defaults the kernel computes exactly the
-    paper's Test 3."""
+    paper's Test 3.
+
+    Review items f-i (2026-12-03) add ``ebar`` (bound of the lateral term of
+    the bounded variants, methods 4 = hard saturation and 5 = tanh) and
+    ``speed_reg`` (forward speed min(v0, clip / |kappa|)); they are written as
+    two further columns only when one of them is used."""
     eps_on: float = ia.EPS_ON
     eps_off: float = ia.EPS_OFF
     rho: float = ia.GATE_P
     clip: float | None = LIMIT
     gate_mode: str = "ey_only"
     track: bool = False
+    ebar: float = 0.0
+    speed_reg: bool = False
 
     def tsv(self):
         base = [str(v) for v in list(asdict(self).values())[:13]]
@@ -142,6 +150,12 @@ class SweepConfig(Config):
         extra = [repr(float(self.eps_on)), repr(float(self.eps_off)),
                  repr(float(self.rho)), repr(clip),
                  str(GATE_MODES[self.gate_mode]), str(int(bool(self.track)))]
+        if self.method in (4, 5) or self.ebar or self.speed_reg:
+            if self.method in (4, 5) and not self.ebar > 0:
+                raise ValueError("methods 4 and 5 need ebar > 0")
+            if self.speed_reg and self.clip is None:
+                raise ValueError("speed regulation needs a clip value")
+            extra += [repr(float(self.ebar)), str(int(bool(self.speed_reg)))]
         return "\t".join(base + extra)
 
 
@@ -215,6 +229,12 @@ def _options(c):
             getattr(c, "gate_mode", "ey_only"))
 
 
+def bounded_lateral(y, ebar, method):
+    """s(e_y) of the bounded variants: method 4 hard saturation, 5 tanh."""
+    y = np.asarray(y, dtype=float)
+    return np.clip(y, -ebar, ebar) if method == 4 else ebar * np.tanh(y / ebar)
+
+
 def raw_command(y, th, c):
     """Unclipped angular-velocity command v0 * kappa of configuration ``c``."""
     eps_on, eps_off, rho, _, gate_mode = _options(c)
@@ -222,6 +242,9 @@ def raw_command(y, th, c):
     if c.method == 1:
         return -V * (ky * y + kth * np.sin(th))
     pp = -2 * (y * np.cos(th) + c.ld * np.sin(th)) / (c.ld * c.ld + y * y)
+    if c.method in (4, 5):
+        sy = bounded_lateral(y, c.ebar, c.method)
+        return V * (pp - ((ky - 2 / c.ld ** 2) * sy + (kth - 2 / c.ld) * np.sin(th)))
     if c.method == 3:
         sig = gate(y, c.ld, eps_on, eps_off, rho)
         if gate_mode == "sigmoid":
@@ -253,9 +276,11 @@ def lyapunov(y, th, c):
 def trace(c, y0, theta_deg, horizon=None):
     """Independent Python integration (exact zero-order-hold unicycle update).
 
-    Returns an array of rows ``[t, x, e_y, e_theta, omega_raw, omega]``."""
+    Returns an array of rows ``[t, x, e_y, e_theta, omega_raw, omega]``; with
+    ``speed_reg`` the forward speed of each step is min(v0, clip v0 / |omega_raw|)."""
     horizon = c.horizon if horizon is None else horizon
     clip = _options(c)[3]
+    speed_reg = bool(getattr(c, "speed_reg", False))
     n = round(horizon / c.dt)
     a = np.zeros((n + 1, 6))
     a[0, 2:4] = y0, math.radians(theta_deg)
@@ -268,7 +293,8 @@ def trace(c, y0, theta_deg, horizon=None):
         if i == n:
             break
         h = omega * c.dt / 2
-        scale = V * c.dt * np.sinc(h / np.pi)
+        vk = V * clip / abs(raw) if (speed_reg and abs(raw) > clip) else V
+        scale = vk * c.dt * np.sinc(h / np.pi)
         yy = y if eq else y + scale * np.sin(th + h)
         a[i + 1, :4] = ((i + 1) * c.dt, x + scale * np.cos(th + h), yy,
                         (th + 2 * h + np.pi) % (2 * np.pi) - np.pi)
