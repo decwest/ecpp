@@ -27,54 +27,25 @@ def test_canonical_cli_is_importable():
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    for command in ("figure1", "test1", "test2", "test3", "test4", "all", "hw-reference"):
+    for command in ("figure1", "test1", "test2", "test3", "test4", "all",
+                    "supp-gate", "supp-curvature", "supp-coverage", "supp-delay", "supp-inside-arc"):
         assert command in completed.stdout
-
-
-def test_hw_reference_cli_accepts_explicit_apply(tmp_path):
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(REPO_ROOT / "src")
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ecpp.paper",
-            "hw-reference",
-            "--out-root",
-            str(tmp_path),
-            "--apply",
-        ],
-        cwd=REPO_ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stderr
-    assert (tmp_path / "generated" / "tables" / "hw_exp1_sim_reference.json").is_file()
 
 
 def test_paper_generators_define_omega_n_at_the_nominal_speed():
     ky, kpsi = figure1.target_gains(1.0, 1.0)
     gains = ieee_access.Gains(1.0, 1.0)
-    # Paper simulations run at constant v0 without speed regularization.
-    assert ieee_access.V_EPSILON == 0.0
     assert gains.v_gain == pytest.approx(0.5)
     assert gains.Ky == pytest.approx((1.0 / 0.5) ** 2)
     assert gains.Kth == pytest.approx(2.0 / 0.5)
     assert ky == pytest.approx(gains.Ky)
     assert kpsi == pytest.approx(gains.Kth)
-    # Without regularization the controller takes the paper's omega_n as is;
-    # the Nav2 plugin (v_epsilon = 0.05) needs the v_g/v0-scaled value.
-    assert gains.omega_n_cfg == pytest.approx(1.0)
-    assert ieee_access.configured_omega_n(1.0) == pytest.approx(1.0)
-    assert ieee_access.configured_omega_n(1.0, v_epsilon=0.05) == pytest.approx(1.1)
     from ecpp.config import EcppConfig
     from ecpp.controllers.ecpp import calc_ecpp_terms
     from ecpp.geometry import calc_path_distances
     config = EcppConfig(
-        lookahead_m=1.0, v_max=0.5, ecpp_omega_n=gains.omega_n_cfg,
-        ecpp_zeta=1.0, ecpp_v_epsilon=ieee_access.V_EPSILON,
+        lookahead_m=1.0, v_max=0.5, ecpp_omega_n=gains.omega_n,
+        ecpp_zeta=1.0,
     )
     path = np.array([[0.0, 0.0], [4.0, 0.0]])
     terms = calc_ecpp_terms(
@@ -182,7 +153,7 @@ def test_paper_cli_rejects_nonstandard_state_update_clip(tmp_path):
             sys.executable,
             "-m",
             "ecpp.paper",
-            "hw-reference",
+            "test1",
             "--out-root",
             str(tmp_path),
             "--omega-max",
@@ -213,40 +184,15 @@ def test_frozen_paper_experiment_conditions_are_exact():
     assert ieee_access.SPEED_LD == pytest.approx(1.0)
     assert ieee_access.SPEED_COND == pytest.approx((0.30, 0.0))
     assert ieee_access.SPEED_ZETA == pytest.approx(1.0 / np.sqrt(2.0))
-    # Paper basis (2026-09-12): omega_n is the natural frequency at v0; the
-    # plugin is configured with omega_n * (v0 + v_epsilon) / v0.
     assert ieee_access.SPEED_PP_OMEGA_N == pytest.approx(
         np.sqrt(2.0) * 0.5
     )
     assert ieee_access.SPEED_OMEGA_N_MAX == pytest.approx(
         0.5 * np.sqrt(1.5 / (0.5 * np.sqrt(0.5))), rel=1e-9
     )
-    assert ieee_access.configured_omega_n(
-        ieee_access.SPEED_OMEGA_N_MAX, v_epsilon=0.05
-    ) == pytest.approx(1.1328719291)  # the Nav2 plugin parameter
     assert ieee_access.GRID_LD_SHORT == pytest.approx(0.5)
     assert ieee_access.GRID_PP_OMEGA_N_LD05 == pytest.approx(
         np.sqrt(2.0) * 0.5 / 0.5
-    )
-    # Frozen hardware experiment-1 arms (redesigned 2026-07-16, L_d=1.0).
-    local_arms = ieee_access._hw_local_arms()
-    far_arms = ieee_access._hw_far_arms()
-    assert [arm["key"] for arm in local_arms] == [
-        "PP",
-        "ECPP_w0778_z0707", "ECPP_w0778_z1000", "ECPP_w0778_z1414",
-        "ECPP_w1133_z0707", "ECPP_w1133_z1000", "ECPP_w1133_z1414",
-    ]
-    assert [arm["key"] for arm in far_arms] == [
-        "PP", "ECPP_w1133_z0707", "ECPP_w1133_z1000", "ECPP_w1133_z1414",
-    ]
-    assert local_arms[1]["omega_n"] == pytest.approx(
-        ieee_access.SPEED_PP_OMEGA_N
-    )
-    assert local_arms[4]["omega_n"] == pytest.approx(
-        ieee_access.SPEED_OMEGA_N_MAX
-    )
-    assert far_arms[1]["omega_n"] == pytest.approx(
-        ieee_access.SPEED_OMEGA_N_MAX
     )
     assert ieee_access.GRID_LDS == pytest.approx((1.0, 0.5))
     assert ieee_access.GRID_COND == pytest.approx((0.15, 0.0))
@@ -259,7 +205,7 @@ def test_frozen_paper_experiment_conditions_are_exact():
         ieee_access.GRID_PP_OMEGA_N_LD05,
     ))
     assert not hasattr(ieee_access, "_select_grid_cell")
-    # Test 2 (redesigned 2026-09-08): the hardware design point, the paper's
+    # Test 4 uses the reference design point, the paper's
     # DPP construction, a right-turning arc, and the far conditions that
     # expose the reachability limit of the ungated linear laws.
     assert ieee_access.TEST4_LD == pytest.approx(1.0)
@@ -272,7 +218,6 @@ def test_frozen_paper_experiment_conditions_are_exact():
             for ey, epsi in ieee_access.TEST4_CONDS] == [
         (0.0, -90),
         (0.3, 0), (0.3, -90),
-        (2.0, 0), (2.0, -90),
         (3.0, 0), (3.0, -90),
     ]
     l1, l2, a1, a2, v_gain = ieee_access.dpp_parameters(
@@ -284,7 +229,7 @@ def test_frozen_paper_experiment_conditions_are_exact():
     assert a1 * l1**2 + a2 * l2**2 == pytest.approx(2.0)
 
 
-def test_figure1_reuses_preregistered_chapter5_arms_without_gain_search():
+def test_figure1_uses_the_reference_frequency():
     assert not hasattr(figure1, "OMEGA_N_CANDIDATES")
     assert not hasattr(figure1, "evaluate_candidates")
     speed, damping = figure1.SCENARIOS
@@ -308,10 +253,7 @@ def test_figure1_reuses_preregistered_chapter5_arms_without_gain_search():
 )
 def test_configured_pp_equivalent_ecpp_matches_pp(ld, ey0, epsi0):
     path = np.array([[0.0, 0.0], [8.0, 0.0]])
-    # Controller-level value with the plugin's regularization (0.05 m/s):
-    # the paper's sqrt(2) v0 / L_d scaled by v_g/v0.
-    omega_n = ieee_access.configured_omega_n(np.sqrt(2.0) * 0.5 / ld, v_epsilon=0.05)
-    assert omega_n == pytest.approx(np.sqrt(2.0) * 0.55 / ld)
+    omega_n = np.sqrt(2.0) * 0.5 / ld
     common = dict(
         path=path,
         lookahead_m=ld,
@@ -320,7 +262,6 @@ def test_configured_pp_equivalent_ecpp_matches_pp(ld, ey0, epsi0):
         e_y0=ey0,
         e_psi0=epsi0,
         speed=0.5,
-        v_epsilon=0.05,
         omega_limit=1.5,
         dt=1.0 / 30.0,
         t_max=20.0,
@@ -388,6 +329,9 @@ def test_test2_preview_follows_ld_and_recovery_follows_the_gains():
         assert long["e_y_in"] > short["e_y_in"]
         assert long["e_y_out"] < short["e_y_out"]
     # Local response: PP's settling after the exit scales with L_d, ECPP's does not.
+    design = by_key["ECPP_ld1p00"]
+    assert (design["e_y_in"], design["e_y_out"]) == pytest.approx((0.056, -0.048), abs=0.0005)
+    assert design["T_s_02_out"] == pytest.approx(5.70, abs=0.005)
     pp_ratio = by_key["PP_ld1p00"]["T_s_02_out"] / by_key["PP_ld0p50"]["T_s_02_out"]
     ecpp_ratio = by_key["ECPP_ld1p00"]["T_s_02_out"] / by_key["ECPP_ld0p50"]["T_s_02_out"]
     assert pp_ratio > 1.8
@@ -418,7 +362,7 @@ def test_test2_cli_preview_and_apply(tmp_path):
         test2_preview.main(["--out-root", str(tmp_path), "--apply", "--tag", "x"])
 
 
-def test_test4_display_tables_are_the_manuscript_subset(tmp_path):
+def test_test4_display_tables_use_the_five_conditions(tmp_path):
     results = {}
     for (ey0, eth0) in ieee_access.TEST4_CONDS:
         for method in ieee_access.TEST4_METHODS:
@@ -428,9 +372,8 @@ def test_test4_display_tables_are_the_manuscript_subset(tmp_path):
     full = tmp_path / "full.tex"
     shown = tmp_path / "display.tex"
     ieee_access.write_test4_table(full, results)
-    ieee_access.write_test4_table(shown, results, conds=ieee_access.TEST4_DISPLAY_CONDS,
-                                  two_line_header=True)
-    assert full.read_text().count("\\multicolumn") == 7
+    ieee_access.write_test4_table(shown, results, two_line_header=True)
+    assert full.read_text().count("\\multicolumn") == 5
     assert shown.read_text().count("\\multicolumn") == 5
     assert "e_y(0)=2.00" not in shown.read_text()
     assert " & [m] & [$^\\circ$] & [s] & [s] & [m] & [1/m] & [\\%] \\\\" in shown.read_text()
@@ -452,4 +395,15 @@ def test_ungated_linear_laws_stay_saturated_far_from_the_path():
     assert results["ECPP w/o gate"]["sat_ratio"] == pytest.approx(1.0)
     assert results["ECPP"]["evaluation_completed"] is True
     assert results["ECPP"]["sat_ratio"] == 0.0
-    assert results["ECPP"]["T_s"] is not None
+    assert results["ECPP"]["T_s"] == pytest.approx(10.80, abs=0.005)
+    assert results["DPP"]["kappa_max"] == pytest.approx(15.67, abs=0.005)
+
+
+@pytest.mark.parametrize("ld,rise,settle", [(1.0, 3.23, 5.70), (0.5, 3.37, 5.87)])
+def test_table1_response_at_reference_frequency(ld, rise, settle):
+    ieee_access.configure(ld=ld)
+    m, _, _ = ieee_access.run_metrics(
+        ieee_access.StraightPath(), "ECPP", ieee_access.SPEED_OMEGA_N_MAX, 1.0, 0.15, 0.0
+    )
+    assert (m["T_r"], m["T_s_02"]) == pytest.approx((rise, settle), abs=0.005)
+    assert m["M_os"] == pytest.approx(0.0, abs=0.00005)

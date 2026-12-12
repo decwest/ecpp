@@ -16,21 +16,16 @@ Engine (frozen experiment values)
   {1.0, 0.5} m at the single fixed initial condition (0.15 m, 0 deg).
   Every omega_n on the axis is a named quantity (PP-equivalent at L_d=1.0,
   the reference design value at L_d=1.0, PP-equivalent at L_d=0.5).
-* Test 4 uses the design point of the hardware experiments: L_d = 1.0 m,
+* Test 4 uses the reference design point: L_d = 1.0 m,
   omega_n = omega_n_ref(1.0 m) = 1.029884 rad/s, zeta = 1 (nominal critical
   damping). Its initial conditions are the one-sided
-  grid {0, 0.30, 2.0, 3.0 m} x {0, -90 deg} minus the origin (7 conditions):
-  0.30 m keeps the gate open (sigma = 0.99), 2.0 m starts with the gate
-  nearly closed, and 3.0 m probes approach from a larger tracking error.
+  grid {0, 0.30, 3.0 m} x {0, -90 deg} minus the origin.
 * Controllers: PP, DPP, ECPP w/o gate (sigma == 1), ECPP (gated).
 * ECPP law  kappa_des = kappa_PP - sigma(e_y) * (dK_y e_y + dK_theta sin e_theta)
       dK_y     = K_y - 2/L_d^2 ,  K_y     = (omega_n / v0)^2
       dK_theta = K_theta - 2/L_d,  K_theta = 2 zeta omega_n / v0
   omega_n is the paper quantity (natural frequency of the local second-order
-  error dynamics at v = v0).  The controller/plugin computes its gains with
-  the regularized speed v_g = |v| + 0.05 instead, so the value handed to the
-  controller is the configured omega_n^cfg = omega_n * v_g / v0
-  (configured_omega_n()).  Both give the same K_y and K_theta.
+  error dynamics at v = v0).
 * Gate: descending sigmoid of eps_y = (e_y / L_d)^2 ONLY (heading independent),
   with eps_on = 0.10, eps_off = 0.50 (residual p = 0.01). This matches the
   current paper (the gate does not depend on heading error).
@@ -47,7 +42,7 @@ Engine (frozen experiment values)
   and arc-length-interpolated carrots.  Stored path-pose orientation is not
   used by the controller.
 
-Metrics (chapter-5, noise-free -> no smoothing, deterministic -> no +/- std)
+Metrics (Section VI-A, noise-free -> no smoothing, deterministic -> no +/- std)
 ---------------------------------------------------------------------------
 Over the eval interval (motion start .. s reaches the eval goal, s in [0, goal]):
   bar_e_y, bar_e_theta [deg], T_r (10->90% progress), T_s (2% of E0 band,
@@ -99,10 +94,6 @@ ROOT = Path.cwd()
 # Engine parameters (current paper values)
 # ---------------------------------------------------------------------------
 V0 = 0.50            # m/s forward speed
-V_EPSILON = 0.0      # m/s additive low-speed regularization; the paper
-                     # simulations run at constant v0 > 0, so none is needed
-                     # and omega_n is handed to the controller as is (the
-                     # Nav2 plugin uses 0.05 m/s; see configured_omega_n)
 OMEGA_MAX = 1.5      # rad/s instantaneous state-update clip
 DT = 1.0 / 30.0      # s control period (30 Hz)
 LD = 1.0             # m mutable lookahead used by one simulation run
@@ -119,10 +110,6 @@ ARC_R = 3.0
 ARC_TURN = -1.0              # right turn: positive e_y is the outside of the arc
 ARC_ANGLE = math.pi          # 180 deg control path
 ARC_GOAL = ARC_R * 3.0 * math.pi / 4.0   # evaluate first 135 deg
-
-# secondary acceleration bound (report only): assumed platform angular
-# acceleration budget; illustrative, plays no role in the design grid.
-ALPHA_MAX = 3.0      # rad/s^2
 
 PP_OMEGA_N = math.sqrt(2.0) * V0 / LD
 
@@ -153,29 +140,6 @@ def omega_n_max(zeta, ebar, sbar=0.0, kappa_ref=0.0,
     w_budget = omega_max - v * abs(kappa_ref)
     disc = zeta * zeta * sbar * sbar + ebar * w_budget / v
     return (abs(v) / ebar) * (-zeta * sbar + math.sqrt(disc))
-
-
-def configured_omega_n(omega_n, v=None, v_epsilon=V_EPSILON):
-    """Plugin/controller parameter that realizes the paper's ``omega_n``.
-
-    The manuscript defines K_y = (omega_n / v)^2 and K_theta = 2 zeta
-    omega_n / v with the nominal speed v; the controller evaluates the same
-    formulas with the regularized speed v_g = |v| + v_epsilon.  Passing
-    ``omega_n * v_g / |v|`` therefore reproduces the paper's gains exactly."""
-    v = V0 if v is None else v
-    return float(omega_n) * (abs(v) + v_epsilon) / abs(v)
-
-
-def omega_n_accel_bound(
-    zeta, ebar, alpha_max=ALPHA_MAX, v=V0, v_epsilon=V_EPSILON
-):
-    """Secondary acceleration bound on the paper's omega_n.
-
-    omega_n <= (alpha_max v / (2 zeta ebar))^(1/3)  (v_epsilon-free once the
-    natural frequency is defined at the nominal speed).
-    Report only; no role in the design grid."""
-    del v_epsilon  # kept for signature compatibility
-    return (alpha_max * abs(v) / (2.0 * zeta * ebar)) ** (1.0 / 3.0)
 
 
 EBAR_G = gate_envelope_error_bound()                 # 0.7071 m
@@ -310,8 +274,6 @@ class ArcPath:
 def dpp_parameters(omega_n, zeta, v=None, ld=None, far_factor=None):
     """DPP preview distances and coefficients (Wang-Mouri design pattern 3).
 
-    ``omega_n`` is the paper quantity (defined at the nominal speed); it is
-    converted with :func:`configured_omega_n` before reaching the controller.
     Returns ``(L1, L2, a1, a2, v_gain)`` from the same controller function the
     simulation uses, so the paper tables and the closed loop cannot drift.
     Raises ``ValueError`` when the design point has no admissible near
@@ -321,16 +283,13 @@ def dpp_parameters(omega_n, zeta, v=None, ld=None, far_factor=None):
     v = V0 if v is None else v
     ld = LD if ld is None else ld
     far_factor = DPP_FAR_FACTOR if far_factor is None else far_factor
-    omega_cfg = configured_omega_n(omega_n, v=v)
     config = EcppConfig(
         lookahead_m=float(ld),
         v_max=abs(float(v)),
-        ecpp_omega_n=omega_cfg,
+        ecpp_omega_n=float(omega_n),
         ecpp_zeta=float(zeta),
-        ecpp_v_epsilon=V_EPSILON,
-        dpp_omega_n=omega_cfg,
+        dpp_omega_n=float(omega_n),
         dpp_zeta=float(zeta),
-        dpp_gain_speed=abs(float(v)),
         dpp_far_factor=float(far_factor),
     )
     return calc_dpp_parameters(config)
@@ -339,18 +298,14 @@ def dpp_parameters(omega_n, zeta, v=None, ld=None, far_factor=None):
 class Gains:
     """Design gains recorded with a trace for analysis overlays.
 
-    ``omega_n`` is the paper quantity (natural frequency at the nominal
-    speed).  ``omega_n_cfg`` is the value the controller is configured with;
-    both yield the same ``Ky`` and ``Kth``."""
+    Both controllers use the natural frequency at the nominal speed."""
 
     def __init__(self, omega_n, zeta, v=None, ld=None):
         v = V0 if v is None else v
         ld = LD if ld is None else ld
-        v_gain = abs(v) + V_EPSILON
         self.omega_n = omega_n
-        self.omega_n_cfg = configured_omega_n(omega_n, v=v)
         self.zeta = zeta
-        self.v_gain = v_gain
+        self.v_gain = v
         self.Ky = (omega_n / abs(v)) ** 2
         self.Kth = 2.0 * zeta * omega_n / abs(v)
         self.Ky_pp = 2.0 / ld**2
@@ -379,27 +334,17 @@ def gate(ey, ld=None):
     return sigmoid_desc((ey / ld) ** 2)
 
 
-def simulate(path, method, omega_n, zeta, ey0, eth0):
-    """Return the legacy table layout using the canonical package controller."""
+SIMULATION_OPTIONS = ("gate_error_on", "gate_error_off", "gate_residual",
+                      "gate_mode", "speed_regulation", "actuator", "control_period", "horizon")
 
-    gains = Gains(omega_n, zeta)
-    trace = simulate_fixed_speed(
-        path=path.control_polyline(),
-        method=method,
-        lookahead_m=LD,
-        omega_n=gains.omega_n_cfg,
-        zeta=zeta,
-        e_y0=ey0,
-        e_psi0=eth0,
-        speed=V0,
-        v_epsilon=V_EPSILON,
-        omega_limit=OMEGA_MAX,
-        dt=DT,
-        t_max=TMAX,
-        goal_arc_length=path.goal,
-        goal_position=path.point(path.goal),
-        goal_tolerance=0.02,
-    )
+
+def simulate(path, method, omega_n, zeta, ey0, eth0, **options):
+    """Return the legacy table layout using the canonical package controller.
+
+    The columns are t, x, y, psi, path_s, e_y, e_psi, kappa, omega_cmd,
+    omega_raw, sigma; :func:`simulate_trace` returns the full trace."""
+
+    trace, gains = simulate_trace(path, method, omega_n, zeta, ey0, eth0, **options)
     rows = np.column_stack(
         [
             trace.time,
@@ -416,8 +361,41 @@ def simulate(path, method, omega_n, zeta, ey0, eth0):
     return rows, gains
 
 
+def simulate_trace(path, method, omega_n, zeta, ey0, eth0, **options):
+    """Run one simulation and return ``(PaperTrace, Gains)``.
+
+    Optional gate settings, control period and actuator model are used
+    by the supplementary simulations."""
+
+    unknown = set(options) - set(SIMULATION_OPTIONS)
+    if unknown:
+        raise TypeError(f"unknown simulation options: {sorted(unknown)}")
+    options = dict(options)
+    dt = options.pop("control_period", DT)
+    t_max = options.pop("horizon", TMAX)
+    gains = Gains(omega_n, zeta)
+    trace = simulate_fixed_speed(
+        path=path.control_polyline(),
+        method=method,
+        lookahead_m=LD,
+        omega_n=float(omega_n),
+        zeta=zeta,
+        e_y0=ey0,
+        e_psi0=eth0,
+        speed=V0,
+        omega_limit=OMEGA_MAX,
+        dt=dt,
+        t_max=t_max,
+        goal_arc_length=path.goal,
+        goal_position=path.point(path.goal),
+        goal_tolerance=0.02,
+        **options,
+    )
+    return trace, gains
+
+
 # ---------------------------------------------------------------------------
-# Metrics (chapter-5 definitions, no smoothing)
+# Metrics (Section VI-A, no smoothing)
 # ---------------------------------------------------------------------------
 def rise_time(t_rel, e, e0):
     a = np.abs(e)
@@ -484,9 +462,11 @@ def second_order_response_with_initial_rate(t, e0, e_dot0, wn, z):
     return c1 * np.exp(r1 * t) + c2 * np.exp(r2 * t)
 
 
-def run_metrics(path, method, omega_n, zeta, ey0, eth0):
-    """Simulate one run and return metrics + eval-sliced arrays."""
-    arr, g = simulate(path, method, omega_n, zeta, ey0, eth0)
+def run_metrics(path, method, omega_n, zeta, ey0, eth0, **options):
+    """Simulate one run and return metrics + eval-sliced arrays.
+
+    Simulation options are passed through to :func:`simulate`."""
+    arr, g = simulate(path, method, omega_n, zeta, ey0, eth0, **options)
     t = arr[:, 0]
     s = arr[:, 4]
     ey = arr[:, 5]
@@ -519,7 +499,8 @@ def run_metrics(path, method, omega_n, zeta, ey0, eth0):
     m["omega_raw_max"] = float(np.max(np.abs(ore)))
     m["omega_cmd_max"] = float(np.max(np.abs(oce)))
     m["omega_raw_rate_max"] = (
-        float(np.max(np.abs(np.diff(ore)) / DT)) if len(ore) > 1 else 0.0
+        float(np.max(np.abs(np.diff(ore)) / options.get("control_period", DT)))
+        if len(ore) > 1 else 0.0
     )
     m["sigma_min"] = float(np.min(sigmae))
     m["sigma_max"] = float(np.max(sigmae))
@@ -581,9 +562,7 @@ def cond_encode(ey0, eth0_deg):
 
 
 # ---------------------------------------------------------------------------
-# Frozen chapter-6 hardware-experiment-1 arm definitions.  These constants
-# drive run_hw_reference() (the sim reference traces for the hardware arms)
-# and also name the omega_n axis of the test-1 grid below.
+# Reference settings shared by Fig. 1 and Tests 1 to 4.
 # ---------------------------------------------------------------------------
 SPEED_LD = 1.0
 SPEED_COND = (0.30, 0.0)
@@ -598,8 +577,6 @@ GRID_PP_OMEGA_N_LD05 = math.sqrt(2.0) * V0 / GRID_LD_SHORT
 # ---------------------------------------------------------------------------
 # Frozen TEST 1 design: full (omega_n, zeta, L_d) grid at one fixed initial
 # condition.  Every omega_n column is a named quantity, not a tuned value
-# (paper basis, natural frequency at v0; the plugin is configured with
-# configured_omega_n(), i.e. 1.1x these values: 0.778, 1.133, 1.556 rad/s):
 #   0.707107 rad/s = PP-equivalent omega_n = sqrt(2) v0 / L_d at L_d = 1.0 m
 #   1.029884 rad/s = reference design value omega_n,ref at L_d = 1.0 m
 #   1.414214 rad/s = PP-equivalent omega_n at L_d = 0.5 m
@@ -618,63 +595,6 @@ GRID_OMEGA_NAMES = (
     "omega_n_max_ld_1p0",
     "pp_equivalent_ld_0p5",
 )
-
-
-_HW_ZETAS = (
-    (1.0 / math.sqrt(2.0), "z0707", r"\zeta=1/\sqrt{2}"),
-    (1.0, "z1000", r"\zeta=1"),
-    (math.sqrt(2.0), "z1414", r"\zeta=\sqrt{2}"),
-)
-
-
-def _hw_local_arms():
-    """Hardware experiment-1 local group: PP + {0.707, 1.030} x zeta grid.
-
-    The arm keys keep the plugin's configured values (w0778 = 0.778 rad/s,
-    w1133 = 1.133 rad/s) because they name the recorded hardware runs; the
-    labels report the paper's omega_n (defined at v0)."""
-
-    arms = [{
-        "key": "PP",
-        "label": "PP",
-        "method": "PP",
-        "omega_n": SPEED_PP_OMEGA_N,
-        "zeta": 1.0 / math.sqrt(2.0),
-    }]
-    for omega_n, wtag, wmath in (
-        (SPEED_PP_OMEGA_N, "w0778", r"\omega_n=0.707"),
-        (SPEED_OMEGA_N_MAX, "w1133", r"\omega_n=1.030"),
-    ):
-        for zeta, ztag, zmath in _HW_ZETAS:
-            arms.append({
-                "key": f"ECPP_{wtag}_{ztag}",
-                "label": fr"ECPP (${wmath}$, ${zmath}$)",
-                "method": "ECPP",
-                "omega_n": omega_n,
-                "zeta": zeta,
-            })
-    return arms
-
-
-def _hw_far_arms():
-    """Hardware experiment-1 far group: PP + zeta sweep at the reference value."""
-
-    arms = [{
-        "key": "PP",
-        "label": "PP",
-        "method": "PP",
-        "omega_n": SPEED_PP_OMEGA_N,
-        "zeta": 1.0 / math.sqrt(2.0),
-    }]
-    for zeta, ztag, zmath in _HW_ZETAS:
-        arms.append({
-            "key": f"ECPP_w1133_{ztag}",
-            "label": fr"ECPP (${zmath}$)",
-            "method": "ECPP",
-            "omega_n": SPEED_OMEGA_N_MAX,
-            "zeta": zeta,
-        })
-    return arms
 
 
 def _ld_tag(ld):
@@ -755,9 +675,7 @@ def _run_test1_grid_block(ld, trace_dir):
     block = {
         "lookahead_m": ld,
         "omega_n_pp": pp_cfg,
-        "omega_n_pp_configured": configured_omega_n(pp_cfg),
         "omega_n_max": bound,
-        "omega_n_max_configured": configured_omega_n(bound),
         "lambda_max": bound / pp_cfg,
         "pp_negative_control_max_dev": control_dev,
         "pp_row": dict(pp_metric),
@@ -813,6 +731,8 @@ def _write_test1_grid_table(path_out, blocks):
             omega_cell = f"{row['omega_n']:.3f}"
             if not row["in_bound"]:
                 omega_cell += r"$^{\dagger}$"
+            if row["lambda"] < 1.0 - 1e-12:
+                omega_cell += r"$^\S$"
             zeta_cell = "$" + _zeta_math(row["zeta"]) + "$"
             if row["pp_equivalent"]:
                 zeta_cell += r" (=PP)"
@@ -869,36 +789,12 @@ def _plot_test1_response(ax, row, arr, color):
 
 
 def _fig_test1_grid(fig_dir, blocks, traces):
-    """2x3 panel figure: rows = L_d, columns = zeta, curves = omega_n."""
+    """Fig. 4 panels grouped by L_d and zeta, with one curve per frequency."""
 
     plt.rcParams.update({"font.size": 8})
-    fig, axes = plt.subplots(
-        2, 3, figsize=(7.1, 4.2), sharex=True, sharey="row"
-    )
     colors = plt.get_cmap("viridis")(
         np.linspace(0.15, 0.85, len(GRID_OMEGAS))
     )
-    for i, ld in enumerate(GRID_LDS):
-        rows_by_cell = {
-            (round(r["omega_n"], 6), round(r["zeta"], 6)): r
-            for r in blocks[ld]["rows"]
-        }
-        for j, zeta in enumerate(GRID_ZETAS):
-            ax = axes[i][j]
-            for omega_n, color in zip(GRID_OMEGAS, colors):
-                row = rows_by_cell[(round(omega_n, 6), round(zeta, 6))]
-                arr = traces[row["key"]]
-                _plot_test1_response(ax, row, arr, color)
-            ax.axhline(0.0, color="0.65", lw=0.6)
-            ax.grid(True, color="0.9", lw=0.5)
-            ax.tick_params(labelsize=7)
-            ax.set_title(
-                f"$L_d={ld:.1f}$ m, $\\zeta={_zeta_math(zeta)}$", fontsize=8
-            )
-            if i == len(GRID_LDS) - 1:
-                ax.set_xlabel(r"$t$ [s]")
-            if j == 0:
-                ax.set_ylabel(r"$e_y$ [m]")
     from matplotlib.lines import Line2D
     frequency_handles = [
         Line2D([], [], color=color, lw=1.4,
@@ -910,15 +806,6 @@ def _fig_test1_grid(fig_dir, blocks, traces):
         Line2D([], [], color="0.15", lw=0.9, ls=(0, (4, 3)), label="Nominal model"),
     ]
     legend_handles = frequency_handles + style_handles
-    fig.legend(handles=legend_handles, loc="upper center", ncol=5,
-               fontsize=7, frameon=False, columnspacing=1.2,
-               bbox_to_anchor=(0.5, 1.0))
-    fig.tight_layout(pad=0.4, rect=(0.0, 0.0, 1.0, 0.94))
-    for ext in ("pdf", "png"):
-        fig.savefig(fig_dir / f"sim_test1_grid_response.{ext}", dpi=300,
-                    bbox_inches="tight")
-    plt.close(fig)
-
     # The manuscript assembles the grid from one file per cell with LaTeX
     # sub-captions "(a) L_d = ..., zeta = ..." (no parameter text inside the
     # panels) and a legend strip above the panels.
@@ -935,7 +822,7 @@ def _fig_test1_grid(fig_dir, blocks, traces):
             for r in blocks[ld]["rows"]
         }
         for zeta in GRID_ZETAS:
-            pfig, pax = plt.subplots(figsize=(2.35, 1.75))
+            pfig, pax = plt.subplots(figsize=(2.35, 1.2))
             for omega_n, color in zip(GRID_OMEGAS, colors):
                 row = rows_by_cell[(round(omega_n, 6), round(zeta, 6))]
                 arr = traces[row["key"]]
@@ -945,6 +832,7 @@ def _fig_test1_grid(fig_dir, blocks, traces):
             pax.tick_params(labelsize=7)
             pax.set_xlim(0.0, 12.0)
             pax.set_ylim(-0.02, 0.16)
+            pax.set_yticks([0, 0.05, 0.10, 0.15])
             pax.set_xlabel(r"$t$ [s]", fontsize=8)
             pax.set_ylabel(r"$e_y$ [m]", fontsize=8)
             pfig.tight_layout(pad=0.3)
@@ -958,6 +846,9 @@ def _fig_test1_grid(fig_dir, blocks, traces):
 def run_test1(table_dir, fig_dir, trace_dir=None):
     """Run the frozen full-grid (omega_n, zeta, L_d) parameter study."""
 
+    from .coverage import generate
+
+    generate(table_dir)
     trace_dir = table_dir.parent / "traces" if trace_dir is None else trace_dir
     trace_dir.mkdir(parents=True, exist_ok=True)
     blocks = {}
@@ -976,8 +867,6 @@ def run_test1(table_dir, fig_dir, trace_dir=None):
             "dt": DT,
             "control_rate_hz": 1.0 / DT,
             "omega_max": OMEGA_MAX,
-            "v_epsilon": V_EPSILON,
-            "omega_n_basis": ("natural frequency at v0; plugin configured value = omega_n*(v0+v_epsilon)/v0"),
             "acceleration_model": None,
             "clip_semantics": "instantaneous_state_update_only",
             "carrot_rule": "continuous_arc_length",
@@ -1026,7 +915,7 @@ def run_test1(table_dir, fig_dir, trace_dir=None):
 # TEST 4 : method comparison on straight and smooth R=3 m arc
 # ---------------------------------------------------------------------------
 TEST4_METHODS = ["PP", "DPP", "ECPP w/o gate", "ECPP"]
-# Operating point shared with the hardware experiments and Test 2: the
+# Operating point shared with Test 2: the
 # reference design value at L_d = 1.0 m with nominal critical damping.
 TEST4_LD = SPEED_LD
 TEST4_OMEGA_N = SPEED_OMEGA_N_MAX
@@ -1035,10 +924,7 @@ TEST4_ZETA = 1.0
 # negative offsets / positive headings are omitted.  e_y = 0 rows exercise the
 # pure-heading response, where the e_y-driven gate starts fully open and the
 # initial-error-normalized transient metrics (T_r, T_s, M_os) are undefined.
-# 0.30 m keeps the gate open (sigma = 0.99, the hardware local amplitude),
-# 2.0 m starts with negligible compensation (|e_y|/L_d = 2), and 3.0 m
-# probes approach from a larger tracking error.
-TEST4_EY0S = (0.0, 0.30, 2.0, 3.0)
+TEST4_EY0S = (0.0, 0.30, 3.0)
 TEST4_ETH0_DEGS = (0.0, -90.0)
 TEST4_CONDS = [
     (ey0, math.radians(deg))
@@ -1046,10 +932,6 @@ TEST4_CONDS = [
     for deg in TEST4_ETH0_DEGS
     if not (ey0 == 0.0 and deg == 0.0)
 ]
-# Conditions shown in the manuscript tables (the 2.0 m rows stay in the full
-# tables and in the JSON).
-TEST4_DISPLAY_EY0S = (0.0, 0.30, 3.0)
-TEST4_DISPLAY_CONDS = [c for c in TEST4_CONDS if c[0] in TEST4_DISPLAY_EY0S]
 METHOD_COLORS = {"PP": "#d62728", "DPP": "#1f77b4",
                  "ECPP w/o gate": "#2ca02c", "ECPP": "#9467bd"}
 
@@ -1060,9 +942,7 @@ def write_test4_table(path_out, results, conds=None, two_line_header=False):
     ``--`` marks metrics that are undefined by construction (the
     initial-error-normalized transients when e_y(0) = 0); ``n/r`` marks
     metrics whose event was not reached inside the evaluation interval.
-    ``conds`` restricts the condition blocks (the manuscript shows
-    ``TEST4_DISPLAY_CONDS``), and ``two_line_header`` splits the header into
-    a symbol line and a unit line so the table can be typeset narrower.
+    The two-line header separates symbols and units.
     """
     if two_line_header:
         header = [
@@ -1104,6 +984,17 @@ def write_test4_table(path_out, results, conds=None, two_line_header=False):
     path_out.write_text("\n".join(lines), encoding="utf-8")
 
 
+def _equalize_trajectory_limits(ax):
+    """Keep equal scales by expanding the shorter range, including after layout."""
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    unit = max((x1 - x0) / ax.bbox.width, (y1 - y0) / ax.bbox.height)
+    dx = (unit * ax.bbox.width - (x1 - x0)) / 2
+    dy = (unit * ax.bbox.height - (y1 - y0)) / 2
+    ax.set_xlim(x0 - dx, x1 + dx)
+    ax.set_ylim(y0 - dy, y1 + dy)
+
+
 def make_by_condition_panels(fig_dir, path, omega_n, zeta, ey0, eth0):
     """Response panels clipped to the evaluation interval.
 
@@ -1133,7 +1024,6 @@ def make_by_condition_panels(fig_dir, path, omega_n, zeta, ey0, eth0):
     y_lo = min(ref[:, 1].min(), starts[:, 1].min()) - margin
     y_hi = max(ref[:, 1].max(), starts[:, 1].max()) + margin
     local_straight = path.key == "straight" and abs(ey0) < 1.5 and abs(eth0) < 1e-9
-    trajectory_aspect = "auto" if local_straight else "equal"
     if local_straight:
         y_values = np.concatenate([ref[:, 1], *(arr[:, 2] for arr in runs.values())])
         y_margin = 0.05 * max(float(np.ptp(y_values)), 0.01)
@@ -1141,7 +1031,7 @@ def make_by_condition_panels(fig_dir, path, omega_n, zeta, ey0, eth0):
 
     # One small panel per quantity, sized for a 0.24-textwidth minipage so
     # that the manuscript can put a LaTeX sub-caption under each and a shared
-    # legend strip (test2_legend.pdf) above the row.
+    # legend strip (sim_test4_legend.pdf) above the row.
     def newfig(height=1.35):
         plt.rcParams.update({"font.size": 7})
         return plt.subplots(figsize=(1.8, height))
@@ -1152,13 +1042,13 @@ def make_by_condition_panels(fig_dir, path, omega_n, zeta, ey0, eth0):
         ax.xaxis.label.set_size(7)
         ax.yaxis.label.set_size(7)
         fig.tight_layout(pad=0.25)
+        if name == "trajectory" and not local_straight:
+            _equalize_trajectory_limits(ax)
         for ext in ("pdf", "png"):
             fig.savefig(fig_dir / f"{stem}_{name}.{ext}", dpi=300,
                         bbox_inches="tight", pad_inches=0.02)
         plt.close(fig)
 
-    _write_condition_row(fig_dir, stem, runs, ref, (x_lo, x_hi), (y_lo, y_hi),
-                         t_plot, trajectory_aspect=trajectory_aspect)
     _write_test4_legend(fig_dir)
 
     # trajectory; far starts get an inset of the approach to the path
@@ -1170,7 +1060,8 @@ def make_by_condition_panels(fig_dir, path, omega_n, zeta, ey0, eth0):
     ax.set_xlabel(r"$x$ [m]"); ax.set_ylabel(r"$y$ [m]")
     ax.set_xlim(x_lo, x_hi)
     ax.set_ylim(y_lo, y_hi)
-    ax.set_aspect(trajectory_aspect, adjustable="datalim")
+    if not local_straight:
+        _equalize_trajectory_limits(ax)
     if abs(ey0) >= 1.5:
         _add_near_path_inset(ax, runs, ref)
     finish(fig, ax, "trajectory")
@@ -1205,28 +1096,6 @@ def make_by_condition_panels(fig_dir, path, omega_n, zeta, ey0, eth0):
     ax.set_xlabel(r"$t$ [s]"); ax.set_ylabel(r"$e_y$ [m]")
     ax.set_xlim(0.0, t_plot)
     finish(fig, ax, "error_y")
-
-    # error_psi
-    fig, ax = newfig()
-    for method in TEST4_METHODS:
-        arr = runs[method]
-        ax.plot(arr[:, 0], np.degrees(arr[:, 6]),
-                color=METHOD_COLORS[method], lw=0.9)
-    ax.axhline(0.0, color="0.7", lw=0.6)
-    ax.set_xlabel(r"$t$ [s]"); ax.set_ylabel(r"$e_\theta$ [deg]")
-    ax.set_xlim(0.0, t_plot)
-    finish(fig, ax, "error_psi")
-
-    # raw requested omega (the state update uses the separately stored clip)
-    fig, ax = newfig()
-    for method in TEST4_METHODS:
-        arr = runs[method]
-        ax.plot(arr[:, 0], arr[:, 9], color=METHOD_COLORS[method], lw=0.9)
-    ax.axhline(OMEGA_MAX, color="0.5", lw=0.7, ls=":")
-    ax.axhline(-OMEGA_MAX, color="0.5", lw=0.7, ls=":")
-    ax.set_xlabel(r"$t$ [s]"); ax.set_ylabel(r"$\omega_\mathrm{raw}$ [rad/s]")
-    ax.set_xlim(0.0, t_plot)
-    finish(fig, ax, "omega")
 
 
 def _write_test4_legend(fig_dir):
@@ -1278,8 +1147,6 @@ def _add_near_path_inset(ax, runs, ref, near_m=0.1, along_m=1.0):
     # reference path counts ten times, it must stay visible) and reject boxes
     # that overlap the zoom window
     x_lo, x_hi = ax.get_xlim(); y_lo, y_hi = ax.get_ylim()
-    ax.figure.canvas.draw()  # datalim aspect may have widened the limits
-    x_lo, x_hi = ax.get_xlim(); y_lo, y_hi = ax.get_ylim()
     traces = np.vstack([runs[m][:, 1:3] for m in TEST4_METHODS])
     candidates = [
         (0.50, 0.46, 0.48, 0.50), (0.08, 0.46, 0.48, 0.50),
@@ -1309,55 +1176,6 @@ def _add_near_path_inset(ax, runs, ref, near_m=0.1, along_m=1.0):
     ax.indicate_inset_zoom(axins, edgecolor="0.4", lw=0.6)
 
 
-def _write_condition_row(fig_dir, stem, runs, ref, xlim, ylim, t_plot,
-                         trajectory_aspect="equal"):
-    """One 1x4 row (trajectory, gate, lateral error, curvature command) with a
-    single method legend above the panels; this is the figure the manuscript
-    embeds for each test-4 condition."""
-    plt.rcParams.update({"font.size": 8})
-    (x_lo, x_hi), (y_lo, y_hi) = xlim, ylim
-    fig, axes = plt.subplots(1, 4, figsize=(7.2, 1.9))
-    ax_xy, ax_sig, ax_ey, ax_k = axes
-    ax_xy.plot(ref[:, 0], ref[:, 1], "k--", lw=0.9, label="Reference")
-    for method in TEST4_METHODS:
-        arr = runs[method]
-        ax_xy.plot(arr[:, 1], arr[:, 2], color=METHOD_COLORS[method], lw=1.0,
-                   label=method)
-        ax_sig.plot(arr[:, 0], arr[:, 10], color=METHOD_COLORS[method], lw=1.0)
-        ax_ey.plot(arr[:, 0], arr[:, 5], color=METHOD_COLORS[method], lw=1.0)
-        ax_k.plot(arr[:, 0], arr[:, 7], color=METHOD_COLORS[method], lw=1.0)
-    ax_xy.set_xlim(x_lo, x_hi)
-    ax_xy.set_ylim(y_lo, y_hi)
-    # keep the panel box the same height in every condition (a tall bounding
-    # box, e.g. the far start beside the arc, widens the data limits instead)
-    ax_xy.set_aspect(trajectory_aspect, adjustable="datalim")
-    ax_xy.set_xlabel(r"$x$ [m]"); ax_xy.set_ylabel(r"$y$ [m]")
-    ax_xy.set_title("(a) Trajectory", fontsize=8, loc="left")
-    ax_sig.set_ylim(-0.05, 1.05)
-    ax_sig.set_xlabel(r"$t$ [s]"); ax_sig.set_ylabel(r"$\sigma$")
-    ax_sig.set_title("(b) Gate value", fontsize=8, loc="left")
-    ax_ey.axhline(0.0, color="0.7", lw=0.6)
-    ax_ey.set_xlabel(r"$t$ [s]"); ax_ey.set_ylabel(r"$e_y$ [m]")
-    ax_ey.set_title("(c) Lateral error", fontsize=8, loc="left")
-    ax_k.axhline(OMEGA_MAX / V0, color="0.5", lw=0.7, ls=":")
-    ax_k.axhline(-OMEGA_MAX / V0, color="0.5", lw=0.7, ls=":")
-    ax_k.set_xlabel(r"$t$ [s]"); ax_k.set_ylabel(r"$\kappa$ [1/m]")
-    ax_k.set_title("(d) Curvature command", fontsize=8, loc="left")
-    for ax in (ax_sig, ax_ey, ax_k):
-        ax.set_xlim(0.0, t_plot)
-    for ax in axes:
-        ax.grid(True, color="0.9", lw=0.6, ls=":")
-        ax.tick_params(labelsize=7)
-    handles, labels = ax_xy.get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=len(labels),
-               fontsize=7, frameon=False, bbox_to_anchor=(0.5, 1.02))
-    fig.tight_layout(pad=0.3, w_pad=0.6, rect=(0.0, 0.0, 1.0, 0.9))
-    for ext in ("pdf", "png"):
-        fig.savefig(fig_dir / f"{stem}_row.{ext}", dpi=150,
-                    bbox_inches="tight")
-    plt.close(fig)
-
-
 def run_test4(table_dir, fig_dir, omega_n, zeta, ld=None):
     if ld is not None:
         configure(ld=ld)
@@ -1383,8 +1201,7 @@ def run_test4(table_dir, fig_dir, omega_n, zeta, ld=None):
                                      ARC_GOAL / ARC_R)},
                          "dt": DT,
                          "control_rate_hz": 1.0 / DT,
-                         "v0": V0, "v_epsilon": V_EPSILON,
-                         "omega_n_basis": ("natural frequency at v0; plugin configured value = omega_n*(v0+v_epsilon)/v0"),
+                         "v0": V0,
                          "acceleration_model": None,
                          "conditions": [
                              [ey, math.degrees(epsi)]
@@ -1407,85 +1224,14 @@ def run_test4(table_dir, fig_dir, omega_n, zeta, ld=None):
                 results[(method, ey0, deg)] = m
                 table_rows[f"{method}|{ey0}|{deg}"] = m
         write_test4_table(
-            table_dir / f"sim_test4_results_{key}.tex", results)
-        write_test4_table(
             table_dir / f"sim_test4_results_{key}_display.tex", results,
-            conds=TEST4_DISPLAY_CONDS, two_line_header=True)
+            two_line_header=True)
         json_out["paths"][key] = table_rows
         for (ey0, eth0) in TEST4_CONDS:
-            make_by_condition_panels(bycond_dir, path, omega_n, zeta, ey0, eth0)
+            if eth0 == 0 and (key == "straight" or ey0 == 3.0):
+                make_by_condition_panels(bycond_dir, path, omega_n, zeta, ey0, eth0)
     (table_dir / "sim_test4_metrics.json").write_text(
         json.dumps(_clean(json_out), indent=2), encoding="utf-8")
-
-
-# ---------------------------------------------------------------------------
-# Hardware-experiment-1 sim reference (chapter-6 direct comparison)
-# ---------------------------------------------------------------------------
-HW_TS_ABS_BAND = 0.03    # m, absolute settling band (AMCL noise floor)
-HW_REACH_BAND = 0.10     # m, far-condition capture threshold (T_10)
-
-
-def run_hw_reference(table_dir, trace_root):
-    """Write ideal references for the frozen hardware experiment 1 suites."""
-
-    straight = StraightPath()
-    trace_root.mkdir(parents=True, exist_ok=True)
-    out = {"meta": {
-        "v0": V0, "v_epsilon": V_EPSILON,
-        "omega_n_basis": ("natural frequency at v0; plugin configured value = omega_n*(v0+v_epsilon)/v0"),
-        "omega_max": OMEGA_MAX, "dt": DT, "control_rate_hz": 1.0 / DT,
-        "ts_abs_band_m": HW_TS_ABS_BAND, "reach_band_m": HW_REACH_BAND,
-        "notes": ("Ideal unicycle, 30 Hz, instantaneous +/-1.5 rad/s "
-                  "state-update clip, no acceleration model, no localization "
-                  "noise, and no LPF (tau=0)."),
-    }, "suites": {}}
-    out["meta"]["carrot_rule"] = "continuous_arc_length"
-
-    suites = {
-        "local": (SPEED_LD, SPEED_COND, _hw_local_arms()),
-        "far_capture": (SPEED_LD, (1.0, math.radians(-90.0)), _hw_far_arms()),
-    }
-    run_count = 0
-    for suite_key, (ld, condition, arms) in suites.items():
-        configure(omega_max=1.5, ld=ld)
-        ey0, eth0 = condition
-        suite_out = {
-            "lookahead_m": ld,
-            "initial_condition": [ey0, math.degrees(eth0)],
-            "arms": {},
-        }
-        for arm in arms:
-            name = arm["key"]
-            method = arm["method"]
-            wn = arm["omega_n"]
-            z = arm["zeta"]
-            m, arr, _ = run_metrics(straight, method, wn, z, ey0, eth0)
-            t, s, ey = arr[:, 0], arr[:, 4], arr[:, 5]
-            emask = (s >= 0.0) & (s <= straight.goal)
-            te, eye = t[emask], ey[emask]
-            t_rel = te - te[0] if len(te) else te
-            e0 = abs(ey0)
-            m["T_s_10"] = settling_time(t_rel, eye, 0.10 * e0)
-            m["T_s_abs"] = settling_time(t_rel, eye, HW_TS_ABS_BAND)
-            cap = np.where(np.abs(eye) <= HW_REACH_BAND)[0]
-            m["T_10"] = float(t_rel[cap[0]]) if len(cap) else None
-            suite_out["arms"][name] = {k: m.get(k) for k in (
-                "omega_n", "zeta", "bar_e_y", "bar_e_theta_deg", "T_r",
-                "T_s", "T_s_10", "T_s_05", "T_s_abs", "M_os", "T_m",
-                "iae_e_y", "kappa_max", "omega_raw_max",
-                "omega_raw_rate_max", "sat_ratio", "T_10", "goal_reached")}
-            hdr = "t,e_y,e_theta,omega_cmd,omega_raw,sigma"
-            rows = arr[:, [0, 5, 6, 8, 9, 10]]
-            np.savetxt(trace_root / f"{suite_key}_{name}.csv", rows,
-                       delimiter=",", header=hdr, comments="",
-                       fmt="%.6f")
-            run_count += 1
-        out["suites"][suite_key] = suite_out
-
-    (table_dir / "hw_exp1_sim_reference.json").write_text(
-        json.dumps(_clean(out), indent=2), encoding="utf-8")
-    print(f"hw reference: {run_count} runs -> "
-          f"{table_dir / 'hw_exp1_sim_reference.json'}")
 
 
 # ---------------------------------------------------------------------------
@@ -1529,15 +1275,12 @@ def _parse(argv, default_output_root, description):
     sub = "generated" if args.apply else "generated_preview"
     table_dir = args.out_root / sub / "tables"
     fig_dir = args.out_root / sub / "figures"
-    trace_root = args.out_root / sub / "hw_reference_traces"
     if args.tag:
-        table_dir, fig_dir, trace_root = (
-            table_dir / args.tag, fig_dir / args.tag, trace_root / args.tag
-        )
+        table_dir, fig_dir = table_dir / args.tag, fig_dir / args.tag
     table_dir.mkdir(parents=True, exist_ok=True)
     fig_dir.mkdir(parents=True, exist_ok=True)
     print(f"Out root: {args.out_root / sub}  (apply={args.apply})")
-    return args, table_dir, fig_dir, trace_root
+    return args, table_dir, fig_dir
 
 
 def _print_test1(test1):
@@ -1563,7 +1306,7 @@ def _print_test4_point():
 
 def main_test1(argv=None, *, default_output_root=None):
     """``ecpp-paper test1``: the (omega_n, zeta, L_d) parameter sweep."""
-    _, table_dir, fig_dir, _ = _parse(argv, default_output_root, main_test1.__doc__)
+    _, table_dir, fig_dir = _parse(argv, default_output_root, main_test1.__doc__)
     print(f"Config: omega_max = {OMEGA_MAX} rad/s, control_rate = {1.0 / DT:.1f} Hz, "
           f"test-1 grid lookaheads = {GRID_LDS} m")
     _print_test1(run_test1(table_dir, fig_dir))
@@ -1573,30 +1316,20 @@ def main_test1(argv=None, *, default_output_root=None):
 def main_test4(argv=None, *, default_output_root=None):
     """``ecpp-paper test4``: PP, DPP, ungated ECPP, and ECPP at representative
     initial conditions on the straight path and the R = 3 m arc."""
-    _, table_dir, fig_dir, _ = _parse(argv, default_output_root, main_test4.__doc__)
+    _, table_dir, fig_dir = _parse(argv, default_output_root, main_test4.__doc__)
     _print_test4_point()
     run_test4(table_dir, fig_dir, TEST4_OMEGA_N, TEST4_ZETA, ld=TEST4_LD)
     print("\nDone.")
 
 
-def main_hw_reference(argv=None, *, default_output_root=None):
-    """``ecpp-paper hw-reference``: ideal simulated references (metrics JSON and
-    trace CSVs) for the arms of real-robot Experiment 1."""
-    _, table_dir, _, trace_root = _parse(argv, default_output_root, main_hw_reference.__doc__)
-    run_hw_reference(table_dir, trace_root)
-    print("\nDone.")
-
-
 def main(argv=None, *, default_output_root=None):
-    """Run Test 1, Test 4, and the hardware reference in one go (the
-    historical ``ieee-access`` command)."""
-    _, table_dir, fig_dir, trace_root = _parse(argv, default_output_root, main.__doc__)
+    """Run Test 1 and Test 4."""
+    _, table_dir, fig_dir = _parse(argv, default_output_root, main.__doc__)
     print(f"Config: omega_max = {OMEGA_MAX} rad/s, control_rate = {1.0 / DT:.1f} Hz, "
           f"test-1 grid lookaheads = {GRID_LDS} m")
     _print_test1(run_test1(table_dir, fig_dir))
     _print_test4_point()
     run_test4(table_dir, fig_dir, TEST4_OMEGA_N, TEST4_ZETA, ld=TEST4_LD)
-    run_hw_reference(table_dir, trace_root)
     print("\nDone.")
 
 

@@ -7,8 +7,9 @@ from ecpp.controllers.dpp import calc_dpp_parameters
 from ecpp.simulation.runner import build_scenarios, nominal_variants
 
 
-def test_dpp_far_preview_is_twice_ld_and_near_preview_follows_the_paper():
-    config = EcppConfig(v_max=0.5)
+@pytest.mark.parametrize("nominal", [0.35, 0.5])
+def test_dpp_far_preview_is_twice_ld_and_near_preview_follows_the_paper(nominal):
+    config = EcppConfig(v_max=nominal)
     variant_config = config_for_variant(
         config,
         lookahead_m=1.2,
@@ -16,14 +17,13 @@ def test_dpp_far_preview_is_twice_ld_and_near_preview_follows_the_paper():
         zeta=1.0,
         gate_mode="off",
     )
-    assert math.isclose(variant_config.dpp_gain_speed, config.v_max)
     l1, l2, a1, a2, v_gain = calc_dpp_parameters(variant_config)
     k_y = (1.0 / v_gain) ** 2
     k_psi = 2.0 / v_gain
     assert math.isclose(l1, 2.4)
     assert math.isclose(l2, (2.0 - l1 * k_psi) / (k_psi - l1 * k_y))
     assert math.isclose(a1 * l1**2 + a2 * l2**2, 2.0)
-    assert math.isclose(v_gain, 0.55)
+    assert v_gain == nominal
 
 
 def test_simulation_angular_clip_is_fixed_at_one_point_five_radps():
@@ -31,10 +31,10 @@ def test_simulation_angular_clip_is_fixed_at_one_point_five_radps():
         EcppConfig(omega_max=0.5)
 
 
-def test_experiment_config_reads_additive_velocity_regularization():
-    experiment = experiment_config_from_mapping({"ecpp": {"v_epsilon": 0.05}})
-
-    assert math.isclose(experiment.control.ecpp_v_epsilon, 0.05)
+@pytest.mark.parametrize("speed", [0.0, -1.0, math.inf, math.nan])
+def test_config_requires_positive_finite_nominal_speed(speed):
+    with pytest.raises(ValueError, match="v_max"):
+        EcppConfig(v_max=speed)
 
 
 def test_experiment_config_accepts_single_lookahead_value():

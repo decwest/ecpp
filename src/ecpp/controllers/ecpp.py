@@ -65,8 +65,8 @@ def calc_ecpp_terms(
     L_d = max(float(lookahead_distance), eps)
     omega_n = float(config.ecpp_omega_n)
     zeta = float(config.ecpp_zeta)
-    current_speed = abs(float(current_velocity[0]))
-    v_gain = current_speed + max(float(config.ecpp_v_epsilon), eps)
+    # Section IV-A uses the nominal speed even when the vehicle slows.
+    v_gain = float(config.v_max)
 
     k_y = (omega_n / v_gain) ** 2
     k_psi = 2.0 * zeta * omega_n / v_gain

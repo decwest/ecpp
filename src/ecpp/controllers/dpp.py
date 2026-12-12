@@ -29,8 +29,8 @@ def calc_dpp_parameters(config: EcppConfig) -> tuple[float, float, float, float,
                                           without steady-state lateral error in
                                           the linearized model; paper eq. (19))
 
-    with ``K_y = (omega_n / v_g)^2`` and ``K_theta = 2 zeta omega_n / v_g`` in
-    curvature units and ``v_g = v + epsilon_v``.  The third condition is what
+    with K_y and K_theta evaluated at the same nominal speed as ECPP.
+    The third condition is what
     distinguishes the paper's DPP from an arbitrary two-point combination; it
     is equivalent to the two Pure Pursuit gains ``2/L_i^2`` being combined with
     weights that sum to one.
@@ -43,8 +43,7 @@ def calc_dpp_parameters(config: EcppConfig) -> tuple[float, float, float, float,
     if not math.isfinite(l1) or l1 <= eps:
         raise ValueError("DPP far preview distance must be positive and finite")
 
-    speed = abs(float(config.dpp_gain_speed))
-    v_gain = speed + max(float(config.ecpp_v_epsilon), eps)
+    v_gain = float(config.v_max)
     omega_n = float(config.dpp_omega_n)
     zeta = float(config.dpp_zeta)
     k_y = (omega_n / v_gain) ** 2

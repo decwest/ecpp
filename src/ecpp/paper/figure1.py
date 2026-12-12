@@ -1,10 +1,4 @@
-"""Generate the preregistered PP/ECPP overview figure for the paper.
-
-The figure is descriptive, not a parameter-selection experiment.  Its two
-rows reuse exact arms from chapter 5: the fastest admitted speed-shaping arm
-and the representative critically damped arm.  No post-hoc gain sweep is
-performed here.
-"""
+"""Fig. 1: PP and ECPP at the reference frequency with two damping ratios."""
 
 from __future__ import annotations
 
@@ -28,7 +22,6 @@ FIG_OUT = ROOT / "generated_preview" / "figures"
 TABLE_OUT = ROOT / "generated_preview" / "tables"
 
 V0 = study.V0
-V_EPSILON = study.V_EPSILON
 OMEGA_MAX = study.OMEGA_MAX
 DT = study.DT
 TMAX = 20.0
@@ -44,11 +37,10 @@ SCENARIOS = (
         "eth0": study.SPEED_COND[1],
         "omega_n": study.SPEED_OMEGA_N_MAX,
         "zeta": study.SPEED_ZETA,
-        "design_label": r"$\omega_n=\omega_{n,\max}$, $\zeta=1/\sqrt{2}$",
+        "design_label": r"$\omega_n=\omega_{n,\mathrm{ref}}$, $\zeta=1/\sqrt{2}$",
     },
     {
         # Same condition and lookahead as the speed row; critically damped.
-        # This is the hardware arm ECPP_L100_W1133_Z1000.
         "key": "damping",
         "row_label": "Damping shaping",
         "lookahead": study.SPEED_LD,
@@ -56,7 +48,7 @@ SCENARIOS = (
         "eth0": study.SPEED_COND[1],
         "omega_n": study.SPEED_OMEGA_N_MAX,
         "zeta": 1.0,
-        "design_label": r"$\omega_n=\omega_{n,\max}$, $\zeta=1$",
+        "design_label": r"$\omega_n=\omega_{n,\mathrm{ref}}$, $\zeta=1$",
     },
 )
 
@@ -76,12 +68,11 @@ def simulate(method: str, scenario: dict[str, object]) -> np.ndarray:
         ),
         method=method,
         lookahead_m=float(scenario["lookahead"]),
-        omega_n=study.configured_omega_n(float(scenario["omega_n"])),
+        omega_n=float(scenario["omega_n"]),
         zeta=float(scenario["zeta"]),
         e_y0=float(scenario["ey0"]),
         e_psi0=float(scenario["eth0"]),
         speed=V0,
-        v_epsilon=V_EPSILON,
         omega_limit=OMEGA_MAX,
         dt=DT,
         t_max=TMAX,
@@ -163,9 +154,7 @@ def _write_metadata(
 ) -> tuple[Path, Path]:
     metadata = {
         "meta": {
-            "selection": "none; exact preregistered chapter-5 arms",
             "v0_m_s": V0,
-            "v_epsilon_m_s": V_EPSILON,
             "control_rate_hz": 1.0 / DT,
             "omega_state_update_limit_rad_s": OMEGA_MAX,
             "acceleration_model": None,
@@ -182,9 +171,6 @@ def _write_metadata(
             ],
             "ecpp": {
                 "omega_n": scenario["omega_n"],
-                "omega_n_configured": study.configured_omega_n(
-                    float(scenario["omega_n"])
-                ),
                 "zeta": scenario["zeta"],
             },
             "metrics": {
@@ -346,7 +332,7 @@ def main(
     args = parser.parse_args(argv)
     configure_output_root(args.out_root, apply=args.apply)
     json_path, table_path = make_figure()
-    print("Generated preregistered Figure 1 (no post-hoc parameter selection)")
+    print("Generated Figure 1")
     print(f"Generated {FIG_OUT / 'figure1_pp_ecpp_matrix.png'}")
     print(f"Generated {FIG_OUT / 'figure1_pp_ecpp_matrix.pdf'}")
     print(f"Generated {json_path}")

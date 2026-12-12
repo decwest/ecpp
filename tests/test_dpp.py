@@ -8,13 +8,11 @@ from ecpp.lookahead import project_to_path
 from ecpp.paths import straight_line_path
 
 
-def _config(lookahead_m=0.5, omega_n=1.189, zeta=1.0):
+def _config(lookahead_m=1.0, omega_n=np.sqrt(0.75 / np.sqrt(0.5)), zeta=1.0):
     return EcppConfig(
         lookahead_m=lookahead_m,
         dpp_omega_n=omega_n,
         dpp_zeta=zeta,
-        dpp_gain_speed=0.5,
-        ecpp_v_epsilon=0.05,
     )
 
 
@@ -24,7 +22,7 @@ def test_dpp_coefficients_satisfy_the_paper_three_conditions():
     k_y = (config.dpp_omega_n / v_gain) ** 2
     k_psi = 2.0 * config.dpp_zeta * config.dpp_omega_n / v_gain
 
-    assert v_gain == pytest.approx(0.55)
+    assert v_gain == 0.5
     assert l1 == pytest.approx(2.0 * config.lookahead_m)
     assert l2 > 0.0
     assert a1 + a2 == pytest.approx(k_y)
@@ -36,10 +34,7 @@ def test_dpp_coefficients_satisfy_the_paper_three_conditions():
 
 
 def test_dpp_paper_design_point_geometry():
-    # The frozen test-2 design point: omega_n = omega_n_max(1.0 m) = 1.029884
-    # rad/s at v0, zeta = 1.  The controller receives the configured value
-    # omega_n * (v0 + v_epsilon) / v0 = 1.132872 rad/s.
-    config = _config(lookahead_m=1.0, omega_n=1.1328719291, zeta=1.0)
+    config = _config()
     l1, l2, a1, a2, _ = calc_dpp_parameters(config)
     assert l1 == pytest.approx(2.0)
     assert l2 == pytest.approx(1.4286, abs=2e-3)
@@ -49,9 +44,8 @@ def test_dpp_paper_design_point_geometry():
 
 def test_dpp_rejects_singular_or_negative_near_preview():
     # K_theta = L_1 K_y makes the near preview distance singular
-    # (configured value of the paper's sqrt(2) v0 / 0.5 = 1.414 rad/s).
     with pytest.raises(ValueError):
-        calc_dpp_parameters(_config(lookahead_m=0.5, omega_n=1.5556349186, zeta=np.sqrt(2.0)))
+        calc_dpp_parameters(_config(lookahead_m=0.5, omega_n=np.sqrt(2.0), zeta=np.sqrt(2.0)))
 
 
 def test_dpp_preview_points_lie_on_the_vehicle_axis():

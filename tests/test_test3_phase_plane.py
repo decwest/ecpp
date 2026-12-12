@@ -18,11 +18,11 @@ HAS_CXX = shutil.which("g++") is not None or shutil.which("c++") is not None
 
 def test_frozen_configurations():
     configs = t3.configurations()
-    assert len(configs) == 22
+    assert len(configs) == 26
     names = [c.name for c in configs]
     assert names[:4] == ["pp_ld1", "dpp_baseline", "ungated_baseline", "ecpp_ld1_w1_z1"]
-    assert names[-1] == "pp_ld0.5"
-    assert sum(c.method == 3 for c in configs) == 18
+    assert names[21] == "pp_ld0.5"
+    assert sum(c.method == 3 for c in configs[:22]) == 18
     base = configs[3]
     assert base.wn == pytest.approx(ieee_access.SPEED_OMEGA_N_MAX)
     assert base.wn == pytest.approx(ieee_access.TEST4_OMEGA_N)
@@ -69,18 +69,46 @@ def test_test3_cli_smoke(tmp_path):
              "--threads", "2"])
     preview = tmp_path / "generated_preview"
     sweep = preview / t3.SWEEP_DIRNAME
-    assert len(list((sweep / "data").glob("*.npz"))) == 22
+    assert len(list((sweep / "data").glob("*.npz"))) == 27
     assert (sweep / "summary.csv").is_file() and (sweep / "core_validation.json").is_file()
     assert (sweep / "horizon_extension.csv").is_file()
     assert (preview / "tables" / "sim_test3_results.tex").is_file()
     assert (preview / "figures" / "sim_test3_phase_planes_row.pdf").is_file()
-    assert (preview / "figures" / "sim_test3_phase_plane_ecpp.pdf").is_file()
+    assert (preview / "tables" / "sim_test3_entry.csv").is_file()
     summary = json.loads((preview / "tables" / "sim_test3_summary.json").read_text())
     assert summary["per_controller"]["pp_ld1"]["grid_points"] == 40
-    assert set(summary["horizon_extension"]) == {c.name for c in t3.configurations()}
+    assert set(summary["horizon_extension"]) == {"pp_ld1", "ecpp_ld1_w1_z1"}
     # a complete sweep directory is reused without recomputing
     meta_before = (sweep / "metadata.json").read_text()
     t3.main(["--out-root", str(tmp_path), "--ny", "5", "--nth", "8", "--horizon", "20"])
     assert (sweep / "metadata.json").read_text() == meta_before
+    assert not t3.sweep_complete(sweep, t3.configurations())
+    assert not t3.sweep_complete(sweep, t3.reduced(t3.configurations(), ny=5, nth=8, horizon=30))
     with pytest.raises(SystemExit):
         t3.main(["--out-root", str(tmp_path), "--apply", "--ny", "3"])
+
+
+@pytest.mark.skipif(not HAS_CXX, reason="needs a C++ compiler")
+def test_table4_and_s1_full_grid_counts(tmp_path):
+    configs = t3.configurations()
+    design, regulated = configs[3], configs[23]
+    heading = t3.SweepConfig("heading", 3, 1, design.wn, 1, gate_mode="sigmoid")
+    exe = tmp_path / "kernel"
+    t3.compile_kernel(exe)
+    grid = tmp_path / "grid.tsv"
+    steep = t3.SweepConfig("steep", 3, 1, design.wn, 1, eps_on=0.2, eps_off=0.3, rho=0.001)
+    cases = [(design, 70977), (regulated, 28741), (heading, 70979), (steep, 70979)]
+    grid.write_text("".join(c.tsv() + "\n" for c, _ in cases))
+    t3.run_kernel(exe, grid, tmp_path, threads=4)
+    for c, settled in cases:
+        records = t3.load_records(tmp_path, c, folder=".")
+        stats = t3.grid_stats(records)
+        assert stats["settled"] == settled
+        if c == regulated:
+            assert t3.V * t3.LIMIT / stats["max_peak_omega_raw"] == pytest.approx(0.032, abs=0.0005)
+        if c == design:
+            assert (records[..., 13] <= c.horizon).sum() == 71081
+            lyap = np.fromfile(tmp_path / f"{c.name}_lyap.bin", dtype="<f4")
+            entry = t3.entry_counts(c, records, lyap.reshape(c.ny, c.nth, -1))
+            assert [r["entered"] for r in entry] == [36177, 64533]
+            assert all(r["exited_after_entry"] == 0 for r in entry)

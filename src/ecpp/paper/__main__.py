@@ -1,26 +1,33 @@
-"""``ecpp-paper``: reproduce the simulation tests of the ECPP paper.
+"""Regenerate the simulation results of the ECPP paper.
 
-Sub-commands follow the paper's numbering::
+    figure1          Fig. 1, PP and ECPP
+    test1            Tables 1 and 2, Fig. 4, response and stability coverage
+    test2            Table 3, Fig. 5, preview and response
+    test3            Table 4, Fig. 6, settling and speed regulation
+    test4            Table 5, Figs. 7-9, representative starts
+    supp-gate        Gate parameters, linearization error and heading gate
+    supp-curvature   Arc response and curvature changes
+    supp-coverage    Stability conditions for Test 1 (S2, S3, S5, S6)
+    supp-delay       Sampling period, dead time and lag
+    supp-inside-arc  Test 4 starts inside the arc
+    all              All of the above
 
-    ecpp-paper figure1   Fig. 1 (PP versus ECPP at two lookahead distances)
-    ecpp-paper test1     Test 1: (omega_n, zeta, L_d) parameter sweep
-    ecpp-paper test2     Test 2: preview range versus local response
-    ecpp-paper test3     Test 3: phase-plane sweep of initial conditions
-    ecpp-paper test4     Test 4: method comparison at representative conditions
-    ecpp-paper all       everything above, in order
-    ecpp-paper hw-reference   simulated references for real-robot Experiment 1
-
-Every sub-command accepts ``--out-root DIR`` (default: the current directory)
-and writes below ``DIR/generated_preview/``; ``--apply`` writes below
-``DIR/generated/`` instead.  Pass ``-h`` after a sub-command for its options.
+Outputs go to generated_preview/ under --out-root DIR (default: current
+directory), or to generated/ with --apply. Use COMMAND -h for options.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
+import sys
+import time
 from collections.abc import Sequence
+from pathlib import Path
 
-COMMANDS = ("figure1", "test1", "test2", "test3", "test4", "all", "hw-reference")
+TESTS = ("figure1", "test1", "test2", "test3", "test4")
+SUPPLEMENT = ("supp-gate", "supp-curvature", "supp-coverage", "supp-delay", "supp-inside-arc")
+COMMANDS = TESTS + SUPPLEMENT + ("all",)
 
 
 def _run(command: str, remainder: list[str]) -> None:
@@ -34,39 +41,56 @@ def _run(command: str, remainder: list[str]) -> None:
         from .test3_phase_plane import main as run
     elif command == "test4":
         from .ieee_access import main_test4 as run
-    elif command == "hw-reference":
-        from .ieee_access import main_hw_reference as run
     else:
-        raise ValueError(command)
+        from . import supplement
+
+        args = _shared_args(command, remainder)
+        root = (args.out_root or Path.cwd()) / ("generated" if args.apply else "generated_preview")
+        tables, figures = root / "tables", root / "figures"
+        tables.mkdir(parents=True, exist_ok=True)
+        figures.mkdir(parents=True, exist_ok=True)
+        if command == "supp-coverage":
+            from .coverage import generate
+            generate(tables)
+        else:
+            generate = {"supp-gate": supplement.gate_sweep, "supp-curvature": supplement.curvature,
+                        "supp-delay": supplement.delay, "supp-inside-arc": supplement.inside_arc}[command]
+            generate(tables, figures, args.threads)
+        return
     run(remainder)
 
 
+def _shared_args(command, argv):
+    parser = argparse.ArgumentParser(prog=f"ecpp-paper {command}")
+    parser.add_argument("--out-root", type=Path)
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--threads", type=int, default=os.cpu_count() or 1,
+                        help="workers for parallel sweeps")
+    return parser.parse_args(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
+    argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
-        prog="ecpp-paper",
-        description=__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        prog="ecpp-paper", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("command", nargs="?", choices=COMMANDS,
-                        help="which paper artifact to generate")
-    args, remainder = parser.parse_known_args(argv)
-    if args.command is None:
+    parser.add_argument("command", nargs="?", choices=COMMANDS)
+    command = parser.parse_args(argv[:1]).command
+    if command is None:
         parser.print_help()
-        return
-    if args.command == "all":
-        shared = argparse.ArgumentParser(prog="ecpp-paper all")
-        shared.add_argument("--out-root", default=None)
-        shared.add_argument("--apply", action="store_true")
-        shared.add_argument("--threads", type=int, default=None,
-                            help="OpenMP threads for the Test 3 kernel")
-        opts = shared.parse_args(remainder)
-        common = (["--out-root", opts.out_root] if opts.out_root else []) + (["--apply"] if opts.apply else [])
-        for command in ("figure1", "test1", "test2", "test3", "test4"):
-            print(f"\n===== ecpp-paper {command} =====", flush=True)
-            extra = ["--threads", str(opts.threads)] if (command == "test3" and opts.threads) else []
-            _run(command, common + extra)
-        return
-    _run(args.command, list(remainder))
+    elif command == "all":
+        args = _shared_args(command, argv[1:])
+        common = ["--out-root", str(args.out_root)] if args.out_root else []
+        if args.apply:
+            common.append("--apply")
+        for name in TESTS + tuple(s for s in SUPPLEMENT if s != "supp-coverage"):
+            print(f"\n===== ecpp-paper {name} =====", flush=True)
+            start = time.monotonic()
+            extra = ["--threads", str(args.threads)] if name == "test3" or name in SUPPLEMENT else []
+            _run(name, common + extra)
+            print(f"{name} completed in {time.monotonic() - start:.1f} s", flush=True)
+    else:
+        _run(command, argv[1:])
 
 
 if __name__ == "__main__":

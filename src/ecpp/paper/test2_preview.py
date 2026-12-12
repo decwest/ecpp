@@ -10,20 +10,20 @@ straight exit.
 
 Frozen conditions
 -----------------
-* Engine: the chapter-5 fixed-speed unicycle (``tracking.simulate_fixed_speed``)
-  with v0 = 0.5 m/s, 30 Hz, +/-1.5 rad/s state-update clip, v_epsilon = 0.05.
-* Path: 2 m straight -> R = 1.0 m left arc over 90 deg (the corner radius of
-  the hardware route) -> 8 m straight; the evaluation ends 6 m after the arc
+* Engine: the fixed-speed unicycle (``tracking.simulate_fixed_speed``)
+  with v0 = 0.5 m/s, 30 Hz, +/-1.5 rad/s state-update clip.
+* Path: 2 m straight -> R = 1.0 m left arc over 90 deg
+  -> 8 m straight; the evaluation ends 6 m after the arc
   exit so the carrot never pins at the end.
 * Initial condition (e_y(0), e_psi(0)) = (0, 0): the robot starts on the
   path, so every deviation is forced by the curvature transitions.
-* Arms: PP and ECPP at L_d in {0.5, 1.0} m.  ECPP uses the Test-2 / hardware
+* Arms: PP and ECPP at L_d in {0.5, 1.0} m.  ECPP uses the Test 4
   design point (omega_n, zeta) = (omega_n_max(L_d = 1.0 m), 1) for both
   lookaheads, which is inside the rate bound for both.
 
 Metrics
 -------
-The common chapter-5 metrics, with the reference amplitude taken as the peak
+The Section VI-A metrics, with the reference amplitude taken as the peak
 deviation after the curvature change: e_y_in is the maximum signed lateral
 error from 0.5 m before the entry to the exit (the inside of the left turn is
 +e_y); e_y_out is the minimum signed lateral error from 0.5 m before the exit
@@ -63,12 +63,11 @@ from .tracking import simulate_fixed_speed
 # Frozen conditions
 # ---------------------------------------------------------------------------
 V0 = ia.V0
-V_EPSILON = ia.V_EPSILON
 OMEGA_MAX = ia.OMEGA_MAX
 DT = ia.DT
 TMAX = ia.TMAX
 
-OMEGA_N = ia.SPEED_OMEGA_N_MAX     # 1.029884 rad/s (at v0), the Test-4 / hardware design point
+OMEGA_N = ia.SPEED_OMEGA_N_MAX     # 1.029884 rad/s (at v0), the Test 4 design point
 ZETA = 1.0
 COND = (0.0, 0.0)                  # start on the path
 LOOKAHEADS = (0.5, 1.0)
@@ -76,7 +75,7 @@ METHODS = ("PP", "ECPP")
 ARMS = tuple((method, ld) for method in METHODS for ld in LOOKAHEADS)
 
 LEAD_IN = 2.0                      # m straight before the arc
-ARC_R = 1.0                        # m, the corner radius of the hardware route (exp. 2)
+ARC_R = 1.0                        # m
 ARC_ANGLE = math.pi / 2.0          # left 90 deg turn, no transition curve
 EXIT_CONTROL = 8.0                 # m of straight after the arc (control path)
 EXIT_EVAL = 6.0                    # m of straight after the arc (evaluation)
@@ -87,7 +86,7 @@ S_EXIT = LEAD_IN + ARC_R * ARC_ANGLE
 GOAL = S_EXIT + EXIT_EVAL
 ENTRY_MARGIN = 0.5                 # m before the entry where the in-cut may start
 EXIT_MARGIN = 0.5                  # m before the exit where the out-flow may start
-SETTLING_FRACTION = 0.02           # T_s band, of the exit peak (chapter-5 convention)
+SETTLING_FRACTION = 0.02           # T_s band, of the exit peak
 ZC_DEADBAND = 0.001                # m, dead band of the path-crossing count
 LEAD_SEARCH_START = S_ENTRY - 1.5  # m
 LEAD_THRESHOLD_FRACTION = 0.1      # of the arc curvature (JSON only)
@@ -174,12 +173,11 @@ def _run(path_polyline, path, method, ld):
         path=path_polyline,
         method=method,
         lookahead_m=ld,
-        omega_n=ia.configured_omega_n(OMEGA_N),
+        omega_n=OMEGA_N,
         zeta=ZETA,
         e_y0=COND[0],
         e_psi0=COND[1],
         speed=V0,
-        v_epsilon=V_EPSILON,
         omega_limit=OMEGA_MAX,
         dt=DT,
         t_max=TMAX,
@@ -447,9 +445,9 @@ def make_figure(fig_dir, path, traces):
     # per-panel files for LaTeX sub-captions
     plt.rcParams.update({"font.size": 7})
     panels = (
-        ("trajectory", (2.0, 1.9), lambda ax: _draw_trajectory(ax, path, traces, ref, inset_ticksize=4.5)),
-        ("lateral_error", (2.35, 1.8), lambda ax: _draw_lateral_error(ax, path, traces)),
-        ("curvature", (2.35, 1.8), lambda ax: _draw_curvature(ax, path, traces)),
+        ("trajectory", (1.5, 1.5), lambda ax: _draw_trajectory(ax, path, traces, ref, inset_ticksize=4.5)),
+        ("lateral_error", (2.35, 1.4), lambda ax: _draw_lateral_error(ax, path, traces)),
+        ("curvature", (2.35, 1.4), lambda ax: _draw_curvature(ax, path, traces)),
     )
     for name, size, draw in panels:
         pfig, pax = plt.subplots(figsize=size)
@@ -459,9 +457,11 @@ def make_figure(fig_dir, path, traces):
         pax.xaxis.label.set_size(7)
         pax.yaxis.label.set_size(7)
         pfig.tight_layout(pad=0.25)
+        # Preserve the horizontal space around the equal-aspect trajectory.
+        bbox = None if name == "trajectory" else "tight"
         for ext in ("pdf", "png"):
             out = fig_dir / f"sim_test2_{name}.{ext}"
-            pfig.savefig(out, dpi=300, bbox_inches="tight", pad_inches=0.02)
+            pfig.savefig(out, dpi=300, bbox_inches=bbox, pad_inches=0.02)
             written.append(out)
         plt.close(pfig)
     return written
@@ -497,14 +497,11 @@ def run_test2(table_dir, fig_dir, trace_dir):
             "dt": DT,
             "control_rate_hz": 1.0 / DT,
             "omega_max": OMEGA_MAX,
-            "v_epsilon": V_EPSILON,
             "acceleration_model": None,
             "clip_semantics": "instantaneous_state_update_only",
             "carrot_rule": "continuous_arc_length",
             "omega_n": OMEGA_N,
-            "omega_n_configured": ia.configured_omega_n(OMEGA_N),
-            "omega_n_basis": "natural frequency at v0; plugin configured value = omega_n*(v0+v_epsilon)/v0",
-            "omega_n_name": "omega_n_max_ld_1p0 (Test-4 / hardware design point)",
+            "omega_n_name": "omega_n_max_ld_1p0 (Test 4 design point)",
             "zeta": ZETA,
             "initial_condition": list(COND),
             "lookaheads_m": list(LOOKAHEADS),

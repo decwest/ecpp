@@ -6,12 +6,11 @@ Simulation code of the paper
 > Response Shaping and Convergence from Large Tracking Errors," 2026.
 
 The `ecpp` package implements the PP, DPP, ungated ECPP, and ECPP curvature
-laws with the fixed-speed unicycle simulator and metrics used in the paper,
-and `ecpp-paper` regenerates every table and figure of the paper's four
-simulation tests. The ROS 2 / Nav2 plugin used in the real-robot experiments
-is a separate repository:
+laws, a unicycle simulator, and the metrics used in the paper. The gains
+use the nominal speed even when the controller slows down. `ecpp-paper`
+regenerates the simulation tables and figures in Tests 1–4 and the supplement.
+The ROS 2 / Nav2 plugin is in a separate repository,
 [nav2_error_compensated_pure_pursuit_controller](https://github.com/decwest/nav2_error_compensated_pure_pursuit_controller).
-<!-- The real-robot data are not included. -->
 
 ## Installation
 
@@ -23,29 +22,34 @@ cd ecpp
 python -m pip install -e .          # or: uv sync
 ```
 
-Test 3 compiles a small C++ kernel on first use and needs a C++17 compiler,
-preferably with OpenMP (`sudo apt install g++` on Ubuntu; on macOS
-`brew install gcc` and `export CXX=g++-14`). Without OpenMP the sweep still
-runs, single-threaded.
+Test 3 and `supp-gate` compile a small kernel and need a C++17 compiler,
+preferably with OpenMP. On Ubuntu use `sudo apt install g++`. On macOS use
+`brew install gcc` and set `CXX` to the installed GNU C++ compiler. Without
+OpenMP the sweeps run single-threaded.
 
 ## Reproducing the simulation tests
 
 ```bash
-ecpp-paper all                  # all four tests, into ./generated_preview/
-ecpp-paper test3 --threads 8    # one test; -h lists its options
+ecpp-paper all                  # all tests and supplementary simulations
+ecpp-paper test3 --threads 8    # use -h for command options
 ```
 
-Outputs go to `generated_preview/` below the current directory (or
-`--out-root DIR`); `--apply` writes to `generated/` instead. File names
-follow the paper's test numbers.
+Outputs go to `generated_preview/` below the current directory or the directory
+specified by `--out-root DIR`. Use `--apply` to write to `generated/`.
 
-| Command | Test | Main outputs (`tables/`, `figures/`) | Time (12-thread desktop) |
+| Command | Test or section | Tables and figures | Time (12 threads) |
 |---|---|---|---|
-| `ecpp-paper test1` | Test 1: (ω_n, ζ) sweep at two lookahead distances | `sim_test1_grid_results_ld100.tex`, `..._ld050.tex`, `sim_test1_metrics.json`, `sim_test1_grid_*.pdf` | 3 s |
-| `ecpp-paper test2` | Test 2: preview range versus local response on a straight–arc–straight path | `sim_test2_results_display.tex`, `sim_test2_metrics.json`, `sim_test2_{trajectory,lateral_error,curvature,legend}.pdf` | 2 s |
-| `ecpp-paper test3` | Test 3: convergence from large tracking errors (phase-plane sweep of initial conditions) | `sim_test3_results.tex`, `sim_test3_summary.json`, `sim_test3_phase_planes_row.pdf`, raw sweep in `sim_test3_sweep/` | 50 s |
-| `ecpp-paper test4` | Test 4: PP, DPP, ungated ECPP, and ECPP at representative initial conditions | `sim_test4_results_{straight,arc}_display.tex`, `sim_test4_metrics.json`, `sim_test4_by_condition/*.pdf` | 40 s |
-| `ecpp-paper all` | all of the above (plus `figure1`, a simulated PP/ECPP overview) | | about 1.5 min |
+| `ecpp-paper figure1` | PP and ECPP overview | Fig. 1 | 1 s |
+| `ecpp-paper test1` | Test 1, response and stability coverage | Tables 1, 2, S6.1 and Fig. 4 | 1 s |
+| `ecpp-paper test2` | Test 2, preview and local response | Table 3 and Fig. 5 | 1 s |
+| `ecpp-paper test3` | Test 3, convergence and speed regulation | Table 4 and Fig. 6 | 25 s |
+| `ecpp-paper test4` | Test 4, straight and circular paths | Table 5 and Figs. 7–9 | 7 s |
+| `ecpp-paper supp-gate` | S1 and S8, input and parameters of the gate | Tables S1.1, S8.1 and Figs. S1.1, S8.1 | 38 s |
+| `ecpp-paper supp-curvature` | S4, arc response and curvature changes | Tables S4.1–S4.2 | <1 s |
+| `ecpp-paper supp-coverage` | S2, S3, S5, S6, stability checks from Test 1 | Tables 2 and S6.1 | <1 s |
+| `ecpp-paper supp-delay` | S7, sampling period, dead time and lag | Table S7.1 | 12 s |
+| `ecpp-paper supp-inside-arc` | S9, starts inside the arc | Table S9.1 | 2 s |
+| `ecpp-paper all` | All of the above | All simulation tables and figures | About 1.5 min |
 
 ## Development
 
