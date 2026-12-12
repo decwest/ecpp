@@ -51,6 +51,9 @@ specified by `--out-root DIR`. Use `--apply` to write to `generated/`.
 | `ecpp-paper supp-inside-arc` | S9, starts inside the arc | Table S9.1 | 2 s |
 | `ecpp-paper all` | All of the above | All simulation tables and figures | About 1.5 min |
 
+The numbers of settled initial conditions of Test 3 can differ by a few grid
+points between machines.
+
 ## Development
 
 ```bash
