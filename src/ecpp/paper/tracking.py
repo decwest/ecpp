@@ -18,7 +18,12 @@ from ..controllers.ecpp import calc_ecpp_terms
 from ..controllers.gates import gate_abs
 from ..controllers.pure_pursuit import calc_pp_curvature
 from ..geometry import calc_path_distances, normalize_angle
-from ..lookahead import calc_path_frame_error, project_to_path, sample_path_at_arc_length
+from ..lookahead import (
+    PathProjection,
+    calc_path_frame_error,
+    project_to_path,
+    sample_path_at_arc_length,
+)
 
 
 @dataclass(frozen=True)
@@ -174,6 +179,7 @@ def simulate_fixed_speed(
     gate_mode: str | None = None,
     speed_regulation: bool = False,
     actuator: ActuatorModel | None = None,
+    lead_in: np.ndarray | None = None,
 ) -> PaperTrace:
     """Run the canonical paper simulation through the package controllers.
 
@@ -191,6 +197,13 @@ def simulate_fixed_speed(
     * ``actuator``: an :class:`ActuatorModel` (dead time and first-order lag)
       between the commands and the unicycle.  The controller still sees the
       true pose at every control step.
+    * ``lead_in``: vertices of the reference path before its start (``path[0]``
+      excluded), so that the closest point is the foot of the normal also
+      behind the start.  The start pose, the initial projection, the goal and
+      ``path_s`` refer to ``path`` (``path_s`` is negative on the lead-in).
+
+    The closest path point is searched over the whole path (lead-in
+    included) at every control step.
     """
 
     path = np.asarray(path, dtype=float)
@@ -219,6 +232,24 @@ def simulate_fixed_speed(
             path, path_distances, goal_s
         ).position
     goal_position = np.asarray(goal_position, dtype=float)[:2]
+
+    # Prepend the lead-in.  Arc lengths are then measured from the lead-in
+    # start; start_s is the arc length of the robot's start (path[0]).
+    start_s = 0.0
+    if lead_in is not None and len(lead_in):
+        lead = np.asarray(lead_in, dtype=float)
+        path = np.vstack([lead, path])
+        path_distances = calc_path_distances(path)
+        start_s = float(path_distances[len(lead)])
+        projection = PathProjection(
+            segment_index=projection.segment_index + len(lead),
+            interpolation=projection.interpolation,
+            arc_length=start_s + projection.arc_length,
+            position=projection.position,
+            tangent=projection.tangent,
+            remaining_length=projection.remaining_length,
+            squared_distance=projection.squared_distance,
+        )
 
     normalized_method = method.strip().lower().replace("_", " ")
     ungated = normalized_method in {"ecpp w/o gate", "ecpp without gate"}
@@ -326,7 +357,7 @@ def simulate_fixed_speed(
             omega_actual_values.append(float(plant.omega))
         time_values.append(step * dt)
         pose_values.append(pose.copy())
-        path_s_values.append(projection.arc_length)
+        path_s_values.append(projection.arc_length - start_s)
         e_y_values.append(e_y)
         e_psi_values.append(e_psi)
         curvature_values.append(float(curvature))
@@ -363,12 +394,7 @@ def simulate_fixed_speed(
                 dtype=float,
             )
         pose[2] = float(normalize_angle(pose[2]))
-        projection = project_to_path(
-            pose,
-            path,
-            path_distances,
-            minimum_arc_length=projection.arc_length,
-        )
+        projection = project_to_path(pose, path, path_distances)
 
     return PaperTrace(
         time=np.asarray(time_values, dtype=float),

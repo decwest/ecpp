@@ -298,7 +298,8 @@ def test_supp_inside_arc_starts_and_projection_exclusions(tmp_path):
     with (tmp_path / "supp_inside_arc.csv").open() as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == 16
-    assert [r["method"] for r in rows if r["valid"] == "False"] == ["DPP", "DPP", "ECPP w/o gate"]
+    # Whole-path search with the arc's lead-in: e_y is the circle offset in every run.
+    assert [r["method"] for r in rows if r["valid"] == "False"] == []
     assert [float(r["T_s"]) for r in rows if r["method"] == "ECPP"] == pytest.approx(
         [5.57, 6.07, 7.37, 6.27], abs=0.005
     )

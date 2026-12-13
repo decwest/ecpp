@@ -76,7 +76,7 @@ def run_case(path, method, omega_n, zeta, ey0, eth0_deg, **options):
     its time and the gate value of the step that issued it are recorded."""
     m, arr, _ = ia.run_metrics(path, method, omega_n, zeta, ey0, math.radians(eth0_deg), **options)
     t, s = arr[:, 0], arr[:, 4]
-    emask = (s >= 0.0) & (s <= path.goal)
+    emask = ia.evaluation_mask(s, path.goal)
     te, sig = t[emask], arr[emask, 10]
     for key, col in (("applied", 8), ("raw", 9)):
         w = arr[emask, col]
@@ -506,7 +506,7 @@ def delay_run(job):
     ia.configure(ld=LD)
     path = delay_path()
     m, arr = run_case(path, *setting, ey0, deg, **_delay_options(dt=dt, L=L, T=T))
-    mask = arr[:, 4] <= path.goal
+    mask = ia.evaluation_mask(arr[:, 4], path.goal)
     ey = arr[mask, 5]
     m["zero_crossings"] = int(np.count_nonzero(np.diff(np.sign(ey[np.abs(ey) > 0.001]))))
     m["max_abs_ey_run"] = float(np.max(np.abs(arr[:, 5])))
@@ -574,7 +574,7 @@ def projection_checks(path, arr):
     reaches the evaluation goal, also when it gets there by a jump)."""
     centre = np.array([0.0, path.turn * path.R])
     s = arr[:, 4]
-    emask = (s >= 0) & (s <= path.goal)
+    emask = ia.evaluation_mask(s, path.goal)
     last = int(np.flatnonzero(emask)[-1]) + 2 if emask.any() else 1
     run = arr[:min(last, len(arr))]                 # up to the first step past the goal
     dist = np.linalg.norm(run[:, 1:3] - centre, axis=1)

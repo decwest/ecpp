@@ -110,6 +110,11 @@ ARC_R = 3.0
 ARC_TURN = -1.0              # right turn: positive e_y is the outside of the arc
 ARC_ANGLE = math.pi          # 180 deg control path
 ARC_GOAL = ARC_R * 3.0 * math.pi / 4.0   # evaluate first 135 deg
+# Lead-ins before the start: the path continues backward so that the closest
+# point is the foot of the normal also behind the start (the arc's lead-in
+# closes the circle).
+STRAIGHT_LEAD_IN = 8.0       # m
+ARC_LEAD_IN = math.pi        # rad
 
 PP_OMEGA_N = math.sqrt(2.0) * V0 / LD
 
@@ -221,6 +226,9 @@ class StraightPath:
     def control_polyline(self):
         return np.array([[0.0, 0.0], [self.length, 0.0]], dtype=float)
 
+    def lead_in_polyline(self):
+        return np.array([[-STRAIGHT_LEAD_IN, 0.0]], dtype=float)
+
 
 class ArcPath:
     key = "arc"
@@ -266,6 +274,13 @@ class ArcPath:
         count = max(2, int(math.ceil(self.length / 0.005)) + 1)
         ss = np.linspace(0.0, self.length, count)
         return np.array([self.point(s) for s in ss], dtype=float)
+
+    def lead_in_polyline(self):
+        # The same circle before the start (s < 0), same vertex spacing.
+        length = self.R * ARC_LEAD_IN
+        count = int(math.ceil(length / 0.005))
+        a = np.linspace(-length, 0.0, count + 1)[:-1] / self.R
+        return np.column_stack([self.R * np.sin(a), self.turn * self.R * (1.0 - np.cos(a))])
 
 
 # ---------------------------------------------------------------------------
@@ -389,6 +404,7 @@ def simulate_trace(path, method, omega_n, zeta, ey0, eth0, **options):
         goal_arc_length=path.goal,
         goal_position=path.point(path.goal),
         goal_tolerance=0.02,
+        lead_in=path.lead_in_polyline(),
         **options,
     )
     return trace, gains
@@ -397,6 +413,17 @@ def simulate_trace(path, method, omega_n, zeta, ey0, eth0, **options):
 # ---------------------------------------------------------------------------
 # Metrics (Section VI-A, no smoothing)
 # ---------------------------------------------------------------------------
+def evaluation_mask(s, goal):
+    """Steps from the start up to the first step whose arc length passes
+    ``goal``.  Steps behind the start (s < 0) belong to it; a later return
+    below the goal does not."""
+    mask = np.ones(len(s), dtype=bool)
+    passed = np.flatnonzero(np.asarray(s) > goal)
+    if len(passed):
+        mask[passed[0]:] = False
+    return mask
+
+
 def rise_time(t_rel, e, e0):
     a = np.abs(e)
     i90 = np.where(a <= 0.9 * abs(e0))[0]
@@ -475,7 +502,7 @@ def run_metrics(path, method, omega_n, zeta, ey0, eth0, **options):
     omega_raw = arr[:, 9]
 
     e0 = ey0 if abs(ey0) > 1e-9 else 0.0
-    emask = (s >= 0.0) & (s <= path.goal)
+    emask = evaluation_mask(s, path.goal)
     te, eye, ethe = t[emask], ey[emask], eth[emask]
     ke, ore = kappa[emask], omega_raw[emask]
     oce = arr[emask, 8]
