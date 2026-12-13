@@ -40,15 +40,15 @@ specified by `--out-root DIR`. Use `--apply` to write to `generated/`.
 | Command | Test or section | Tables and figures | Time (12 threads) |
 |---|---|---|---|
 | `ecpp-paper figure1` | PP and ECPP overview | Fig. 1 | 1 s |
-| `ecpp-paper test1` | Test 1, response and stability coverage | Tables 1, 2, S6.1 and Fig. 4 | 1 s |
+| `ecpp-paper test1` | Test 1, response and stability coverage | Tables 1, 2 and Fig. 4 | 1 s |
 | `ecpp-paper test2` | Test 2, preview and local response | Table 3 and Fig. 5 | 1 s |
 | `ecpp-paper test3` | Test 3, convergence and speed regulation | Table 4 and Fig. 6 | 25 s |
-| `ecpp-paper test4` | Test 4, straight and circular paths | Table 5 and Figs. 7–9 | 7 s |
-| `ecpp-paper supp-gate` | S1 and S8, input and parameters of the gate | Tables S1.1, S8.1 and Figs. S1.1, S8.1 | 38 s |
-| `ecpp-paper supp-curvature` | S4, arc response and curvature changes | Tables S4.1–S4.2 | <1 s |
-| `ecpp-paper supp-coverage` | S2, S3, S5, S6, stability checks from Test 1 | Tables 2 and S6.1 | <1 s |
-| `ecpp-paper supp-delay` | S7, sampling period, dead time and lag | Table S7.1 | 12 s |
-| `ecpp-paper supp-inside-arc` | S9, starts inside the arc | Table S9.1 | 2 s |
+| `ecpp-paper test4` | Test 4, straight and circular paths | Table 5 and Figs. 7–9 | 12 s |
+| `ecpp-paper supp-gate` | S1 and S8, input and parameters of the gate | Fig. S8.1 | 38 s |
+| `ecpp-paper supp-curvature` | S4 and S7, arc response and curvature changes | Tables S4.1 and S7.1 | <1 s |
+| `ecpp-paper supp-coverage` | S2, S3 and S5, stability checks from Test 1 | Table 2 | <1 s |
+| `ecpp-paper supp-delay` | S6, sampling period, dead time and lag | Table S6.1 | 12 s |
+| `ecpp-paper supp-inside-arc` | S9, starts inside the arc | Table S9.1 | 4 s |
 | `ecpp-paper all` | All of the above | All simulation tables and figures | About 1.5 min |
 
 The numbers of settled initial conditions of Test 3 can differ by a few grid
